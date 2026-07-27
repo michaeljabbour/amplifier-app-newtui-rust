@@ -100,7 +100,7 @@ Python backend behind `serve`.
 
 | Unit | Python source | Python tests pinned | Status | Caveats |
 |---|---|---|---|---|
-| ui/reducer | ui/reducer.py | test_ui_reducer_*.py (7 files) + lane_summary + lanes_telemetry reducer cases + test_needs_you_real.py::test_reducer_routes_decision_id_to_host | verified | 83 tests; owns LaneReducer<ReplayGate<H>> (one id sequence/registry); Python latent KeyError in _tool_error degraded to fallback ToolLine (commented); foundation-fork e2e case not portable (external pkg) |
+| ui/reducer | ui/reducer.py | test_ui_reducer_*.py (7 files) + lane_summary + lanes_telemetry reducer cases + test_needs_you_real.py::test_reducer_routes_decision_id_to_host | verified | 83 tests; owns LaneReducer<ReplayGate<H>> (one id sequence/registry); Python latent KeyError in _tool_error degraded to fallback ToolLine (commented); foundation-fork e2e case not portable (external pkg). LIVENESS PHASES 2026-07-27 (deliberate JOINT enhancement, present in both apps with byte-identical labels): the working line's empty-activity note now tracks the turn's validated dead windows — prompt_submit→"starting turn", execution_start→"waiting on model", first block/tool traffic→"thinking" (the old fallback; real tool activity/tree always wins, scripted demo turns untouched) — and delegate lanes open as a new `booting` state (reuses the closed §8 glyph set's ◐ teal; row ends at the honest `booting · Ns` clock instead of `↓ 0.0k tokens · $0.00`) until the child's first event flips them to running (seeded briefs kept). Python's `1 agent` render fallback retired for `thinking` — the previously recorded divergence is closed. Pinned both sides by test_working_line_phase_transitions / test_lane_booting_flips_to_running_on_first_child_event (+ brief-kept, scripted-seed and booting-row formatting cases) |
 | ui/lane_reducer | ui/lane_reducer.py | test_ui_lane_reducer.py | verified | all 13 cases + oracle; LaneReducer OWNS registry/allocator — sharing decision deferred to ui/reducer port |
 | ui/segments | ui/segments.py | (oracle-pinned) | verified | markup emitters byte-identical to Textual escape (oracle); to_ratatui_line replaces to_rich_text; link painting → app-assembly OSC 8 |
 | ui/transcript_render | ui/transcript_render.py | test_ui_transcript_render.py, test_ui_render_*.py | verified | 53 tests; answer_spans-fed cases use oracle-pinned span dumps (rewire to live_tail now that it landed — parity-pass item); unknown-kind TypeError → exhaustive enum |
@@ -209,9 +209,10 @@ every boot — issue #326): warm boot 44.7s → 11.4s, zero reinstalls;
 (2) memory-store search regenerate-per-hit fix on amplifier-bundle-memory branch
 perf/search-no-regenerate (42s → 1.85s per query at 69k events, byte-identical results;
 local branch, not pushed); (3) 33 wedged/zombie memory daemons killed (one at 103% CPU,
-1.4GB, 15h); (4) working-line "1 agent" fallback → "thinking" (deliberate divergence:
-Python transcript_render.py:280 still shows the mockup string "1 agent" — nothing spawns;
-both codebases' comments already claimed "thinking").
+1.4GB, 15h); (4) working-line "1 agent" fallback → "thinking" (was a deliberate divergence; superseded
+2026-07-27 by the joint liveness-phase enhancement — Python's transcript_render fallback
+now also reads "thinking" and both apps share the phase labels verbatim, see the
+ui/reducer row).
 
 ## Log / caveats
 

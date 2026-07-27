@@ -286,13 +286,13 @@ fn render_working_status(block: &WorkingStatus, _width: usize) -> Vec<Line> {
         return vec![line];
     }
     // Single-agent pulse: the live activity tree beneath carries the ops
-    // (spec §3). Before any tool runs, fall back to the inline note
-    // (``thinking``) so the supervisor still sees the turn breathing.
-    //
-    // Deliberate divergence from the Python app: Python (and the mockup
-    // runTurn line) falls back to '1 agent' here, which reads as a spawned
-    // subagent when nothing was spawned. We show 'thinking' instead — an
-    // honest label for a turn with no activity yet.
+    // (spec §3). Before any tool runs, the reducer fills `activity` with
+    // the turn's liveness phase (`starting turn` / `waiting on model` /
+    // `thinking`) so the validated silent stretches never read as a dead
+    // app; `thinking` remains the fallback for blocks minted with an
+    // empty note (scripted turns). Both apps share these labels verbatim
+    // (the Python renderer's old '1 agent' fallback was retired for the
+    // same 'thinking' note — no divergence anymore).
     let mut pulse: Vec<Segment> = vec![seg(format!("{frame} "), StyleToken::Orange)];
     pulse.extend(shimmer_segments("working", block.motion_frame as usize));
     if !block.activity_lines.is_empty() {

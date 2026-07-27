@@ -135,6 +135,10 @@ pub struct LaneLineOpts<'a> {
 /// CROPPED, and what fell off was the right-side telemetry — the panel's
 /// whole point. The elastic activity column is elided first; the tokens
 /// column is dropped whole next. Name, elapsed and cost always survive.
+///
+/// Booting lanes (spawned, no child event yet) end at the elapsed clock —
+/// `  ◐ name · booting · Ns` — because their zeroed tokens/cost cells
+/// would read as a hung agent during child bundle composition.
 pub fn format_lane_lines(lanes: &[LaneState], opts: LaneLineOpts<'_>) -> Vec<String> {
     if lanes.is_empty() {
         return Vec::new();
@@ -188,10 +192,17 @@ pub fn format_lane_lines(lanes: &[LaneState], opts: LaneLineOpts<'_>) -> Vec<Str
                     pad(&acts[i], act_w),
                     pad(&elapsed[i], el_w),
                 );
-                if show_tokens {
-                    line.push_str(&format!(" · {}", pad(&tokens[i], tok_w)));
+                // A booting lane has produced no telemetry yet — rendering
+                // `↓ 0.0k tokens · $0.00` reads as a hung agent, so the row
+                // ends at the honest `booting · Ns` clock instead.
+                if lane.state == LaneStateName::Booting {
+                    line.truncate(line.trim_end().len());
+                } else {
+                    if show_tokens {
+                        line.push_str(&format!(" · {}", pad(&tokens[i], tok_w)));
+                    }
+                    line.push_str(&format!(" · {}", costs[i]));
                 }
-                line.push_str(&format!(" · {}", costs[i]));
                 if !badges[i].is_empty() {
                     line.push_str(&format!(" · {}", badges[i]));
                 }
@@ -654,6 +665,32 @@ mod tests {
                 "  ✔ tester     · done · tests ✔         · 55s    · ↓ 3.2k tokens   · $0.07",
             ]
         );
+    }
+
+    /// Mirrors Python `test_lane_booting_row_ends_at_elapsed_clock`: a
+    /// spawned-but-silent child renders `booting · Ns` with no zeroed
+    /// tokens/cost cells (which read as a hung agent), while sibling
+    /// rows keep the full telemetry format.
+    #[test]
+    fn test_lane_booting_row_ends_at_elapsed_clock() {
+        let records = vec![
+            record("s1", "researcher", LaneStateName::Booting, "booting", 5.0, "0", 0),
+            record("s2", "coder", LaneStateName::Working, "migrating store", 124.0, "0.31", 48_300),
+        ];
+        let lines = format_lane_lines(&lanes_of(&records), LaneLineOpts::default());
+        assert_eq!(
+            lines,
+            vec![
+                "  ◐ researcher · booting         · 5s",
+                "  ■ coder      · migrating store · 2m 04s · ↓ 48.3k tokens · $0.31",
+            ]
+        );
+        // A queued-steer badge still lands after the booting clock.
+        let lines = format_lane_lines(
+            &lanes_of(&records[..1]),
+            LaneLineOpts { queued_counts: Some(&[2]), ..LaneLineOpts::default() },
+        );
+        assert_eq!(lines, vec!["  ◐ researcher · booting · 5s · ▸ 2 queued"]);
     }
 
     /// Pins Python `test_lane_glyphs_and_colors_per_state`.

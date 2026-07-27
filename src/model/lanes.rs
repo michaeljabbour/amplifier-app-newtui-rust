@@ -19,9 +19,15 @@ use rust_decimal::Decimal;
 
 use crate::model::blocks::StyleToken;
 
-/// Python `LaneStateName = Literal["running", "working", "done"]`.
+/// Python `LaneStateName = Literal["booting", "running", "working", "done"]`.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
 pub enum LaneStateName {
+    /// Spawned but the child session has not produced its first event yet
+    /// (bundle composition can run ~tens of seconds). The spec's glyph set
+    /// (§8) is closed, so booting reuses the running glyph; the panel row
+    /// instead swaps the zeroed telemetry cells for the honest
+    /// `booting · Ns` clock (see `ui/lanes_panel.rs`).
+    Booting,
     #[default]
     Running,
     Working,
@@ -32,6 +38,7 @@ impl LaneStateName {
     /// The exact Python literal string values.
     pub fn as_str(self) -> &'static str {
         match self {
+            LaneStateName::Booting => "booting",
             LaneStateName::Running => "running",
             LaneStateName::Working => "working",
             LaneStateName::Done => "done",
@@ -41,6 +48,9 @@ impl LaneStateName {
     /// Python `_STATE_GLYPHS` — glyph/color pairs per state.
     fn glyph_and_color(self) -> (&'static str, StyleToken) {
         match self {
+            // Closed spec glyph vocabulary: booting shares the running
+            // glyph — the row text carries the distinction.
+            LaneStateName::Booting => ("◐", StyleToken::Teal),
             LaneStateName::Running => ("◐", StyleToken::Teal),
             LaneStateName::Working => ("■", StyleToken::Fg),
             LaneStateName::Done => ("✔", StyleToken::Dim),
@@ -611,6 +621,11 @@ mod tests {
         let running = LaneState::for_state("a", LaneStateName::Running);
         let working = LaneState::for_state("a", LaneStateName::Working);
         let done = LaneState::for_state("a", LaneStateName::Done);
+        // Booting reuses the running glyph (the §8 glyph set is closed).
+        let booting = LaneState::for_state("a", LaneStateName::Booting);
+        assert_eq!((booting.glyph.as_str(), booting.color_token), ("◐", StyleToken::Teal));
+        assert_eq!(booting.color_token.as_str(), "teal");
+        assert_eq!(LaneStateName::Booting.as_str(), "booting");
         assert_eq!((running.glyph.as_str(), running.color_token), ("◐", StyleToken::Teal));
         assert_eq!((working.glyph.as_str(), working.color_token), ("■", StyleToken::Fg));
         assert_eq!((done.glyph.as_str(), done.color_token), ("✔", StyleToken::Dim));

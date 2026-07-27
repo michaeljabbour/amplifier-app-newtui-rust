@@ -2007,6 +2007,13 @@ status body, wired it into the router, and covered it with a test.";
     #[test]
     fn test_backend_eof_before_identity_runs_boot_failure_diagnosis() {
         let mut app = boot_pending_app();
+        // The backend's stderr tail (its dying words — e.g. a uv error when
+        // AMPLIFIER_SERVE_CMD runs in a cwd with no Python project) must
+        // surface in the diagnosis, capped to the last 3 lines.
+        app.on_boot_chatter("warming up");
+        app.on_boot_chatter("error: Failed to spawn: `amplifier-newtui`");
+        app.on_boot_chatter("Caused by: No such file or directory (os error 2)");
+        app.on_boot_chatter("exited with code 2");
         app.on_backend_exited();
         assert!(app.ui.borrow().splash.is_none(), "splash dismissed");
         assert_eq!(app.ui.borrow().notices.current(), Some("session failed to start"));
@@ -2016,6 +2023,13 @@ status body, wired it into the router, and covered it with a test.";
             "EOF diagnosis:\n{text}"
         );
         assert!(text.contains(DOCTOR_HINT), "doctor hint:\n{text}");
+        assert!(
+            text.contains("backend said: ")
+                && text.contains("error: Failed to spawn: `amplifier-newtui`")
+                && text.contains("os error 2"),
+            "stderr tail rendered:\n{text}"
+        );
+        assert!(!text.contains("warming up"), "tail capped to last 3 lines:\n{text}");
 
         // The failed backend's EOF trails its own error record: the
         // rendered diagnosis must not be clobbered by a second notice.

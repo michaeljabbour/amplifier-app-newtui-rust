@@ -797,6 +797,40 @@ struct ChildCall {
 }
 
 /// Python `_Turn` — the running turn's mutable state.
+/// Working-line liveness phase for the silent stretches of a real turn
+/// (validated against a real session's ui-events.jsonl):
+///
+/// - `prompt_submit → execution_start` (~15s of backend pre-turn hooks):
+///   the turn is submitted but not executing yet.
+/// - `execution_start → first content_block` (~11s of model prefill):
+///   executing, but no blocks have arrived.
+/// - first content/tool traffic onward: the existing `thinking` fallback.
+///
+/// The phase only feeds the working line's EMPTY-activity note — any real
+/// tool activity / live tree wins exactly as before. Labels are shared
+/// verbatim with the Python app (joint liveness enhancement).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+enum TurnPhase {
+    /// `prompt_submit` seen — backend pre-turn hooks still running.
+    #[default]
+    Submitted,
+    /// `execution_start` seen — model prefill, no content blocks yet.
+    Executing,
+    /// First block/tool traffic seen — the model is producing.
+    Streaming,
+}
+
+impl TurnPhase {
+    /// The working line's empty-activity note for this phase.
+    fn note(self) -> &'static str {
+        match self {
+            TurnPhase::Submitted => "starting turn",
+            TurnPhase::Executing => "waiting on model",
+            TurnPhase::Streaming => "thinking",
+        }
+    }
+}
+
 #[derive(Debug, Default)]
 struct Turn {
     turn_id: u64,
@@ -822,6 +856,8 @@ struct Turn {
     /// Current work item for the working line (real turns): running
     /// tool / `thinking` — supervisor-facing context.
     activity: String,
+    /// Liveness phase feeding the working line's empty-activity note.
+    phase: TurnPhase,
     // -- rolling activity burst (DESIGN-SPEC §3) --------------------------
     /// The current burst's in-place digest ToolLine (`Read 4 files · …`);
     /// reset when the model speaks or the turn ends so the next run of
@@ -1139,6 +1175,11 @@ impl<H: ReducerHost> TranscriptReducer<H> {
 
     /// Apply one normalized event; unknown kinds are ignored.
     pub fn handle(&mut self, event: &ev::UIEvent) {
+        // Any event stamped with a booting child's session id is that
+        // child's first sign of life — bundle composition finished; flip
+        // the lane to its normal running state (validated dead window:
+        // spawn → child session_start runs ~tens of seconds).
+        self.wake_booting_lane(event);
         if self.is_foreign_turn_event(event) {
             self.track_child_activity(event);
             return;
@@ -1162,7 +1203,9 @@ impl<H: ReducerHost> TranscriptReducer<H> {
                 }
             }
             ev::UIEvent::PromptSubmit(e) => self.start_turn(e),
+            ev::UIEvent::ExecutionStart(e) => self.execution_started(e),
             ev::UIEvent::StreamBlockStart(e) => {
+                self.mark_model_traffic();
                 self.lane.root_streaming = true;
                 self.lane.clear_tail(None);
                 self.lane.host_mut().stream_opened(&e.block_type);
@@ -1184,18 +1227,23 @@ impl<H: ReducerHost> TranscriptReducer<H> {
                 self.lane.host_mut().show_notice(&notice);
             }
             ev::UIEvent::ContentBlockStart(e) => {
+                self.mark_model_traffic();
                 if e.block_type == "thinking" {
                     self.thinking_started();
                 }
             }
             ev::UIEvent::ContentBlockEnd(e) => {
+                self.mark_model_traffic();
                 if e.block_type == "thinking" {
                     self.thinking_recorded(e);
                 } else {
                     self.durable_text(e);
                 }
             }
-            ev::UIEvent::ToolPre(e) => self.tool_pre(e),
+            ev::UIEvent::ToolPre(e) => {
+                self.mark_model_traffic();
+                self.tool_pre(e);
+            }
             ev::UIEvent::ToolPost(e) => self.tool_post(e),
             ev::UIEvent::ToolError(e) => self.tool_error(e),
             ev::UIEvent::ProviderResponseUsage(e) => self.usage(e),
@@ -2409,12 +2457,22 @@ impl<H: ReducerHost> TranscriptReducer<H> {
         } else {
             turn.activity_ring.clone()
         };
+        // Real turns with no explicit activity surface the liveness phase
+        // (`starting turn` / `waiting on model` / `thinking`) so the
+        // validated silent stretches — pre-turn hooks, model prefill —
+        // never read as a dead app. Real tool activity always wins;
+        // scripted demo turns keep their scripted (empty) note.
+        let activity = if turn.activity.is_empty() && turn.spec.is_none() {
+            turn.phase.note().to_string()
+        } else {
+            turn.activity.clone()
+        };
         WorkingStatus {
             // Spec §3: `N agent(s)` — 1 on single-agent turns, the fan-out
             // total (never decaying) on multi-agent turns.
             agent_count: turn.agent_total.max(1),
             spinner_frame: turn.spinner_frame,
-            activity: turn.activity.clone(),
+            activity,
             activity_lines: lines,
             ..WorkingStatus::new(working_id, Self::live_telemetry(Some(turn)))
         }
@@ -2480,6 +2538,77 @@ impl<H: ReducerHost> TranscriptReducer<H> {
             ts: last_ts,
             ..ev::PromptComplete::default()
         }));
+    }
+
+    /// `execution:start` for the running turn: pre-turn hooks finished,
+    /// the engine is now waiting on the model's first content block
+    /// (liveness phase `starting turn` → `waiting on model`).
+    ///
+    /// Child sessions emit `execution_start` too (it is not in the
+    /// foreign-event divert list), so the root phase only advances for
+    /// the turn's own session; empty ids stay accepted for synthetic
+    /// events, matching the divert rule.
+    fn execution_started(&mut self, event: &ev::ExecutionStart) {
+        let changed = {
+            let Some(turn) = self.turn.as_mut() else { return };
+            if turn.spec.is_some()
+                || turn.phase != TurnPhase::Submitted
+                || (!turn.session_id.is_empty()
+                    && !event.session_id.is_empty()
+                    && event.session_id != turn.session_id)
+            {
+                return;
+            }
+            turn.phase = TurnPhase::Executing;
+            true
+        };
+        if changed {
+            self.update_working();
+        }
+    }
+
+    /// First root content/tool traffic of the turn: the model is
+    /// producing — the empty-activity note settles on the long-standing
+    /// `thinking` fallback for the rest of the turn.
+    fn mark_model_traffic(&mut self) {
+        {
+            let Some(turn) = self.turn.as_mut() else { return };
+            if turn.spec.is_some() || turn.phase == TurnPhase::Streaming {
+                return;
+            }
+            turn.phase = TurnPhase::Streaming;
+        }
+        self.update_working();
+    }
+
+    /// Flip a booting lane to its normal running state on the child's
+    /// first event (`session_start`, `execution_start`, usage, …).
+    ///
+    /// A seeded delegate brief stays in place as the activity line; the
+    /// plain `booting` placeholder becomes `running`.
+    fn wake_booting_lane(&mut self, event: &ev::UIEvent) {
+        let session_id = event.session_id();
+        if session_id.is_empty() {
+            return;
+        }
+        let Some(record) = self.lane.lanes.get(session_id) else { return };
+        if record.lane.state != LaneStateName::Booting {
+            return;
+        }
+        let activity = if record.lane.activity == "booting" {
+            Some("running".to_string())
+        } else {
+            None // keep the seeded delegate brief
+        };
+        self.lane.lanes.update(
+            session_id,
+            LaneUpdate {
+                state: Some(LaneStateName::Running),
+                activity,
+                ..LaneUpdate::default()
+            },
+        );
+        self.lane.host_mut().lanes_changed();
     }
 
     /// Update the working line's current-work note (real turns only).
@@ -2611,17 +2740,29 @@ impl<H: ReducerHost> TranscriptReducer<H> {
         } else {
             None
         };
+        // A spawn with no scripted state/telemetry is a real delegate whose
+        // child session has produced nothing yet — bundle composition can
+        // run ~tens of seconds, and a `running · 0.0k tokens · $0.00` row
+        // reads as hung. Open the lane as `booting` (first child event
+        // flips it — see wake_booting_lane); scripted demo seeds keep
+        // their mockup-verbatim presentation.
+        let booting = seed.state == LaneStateName::Running
+            && seed.elapsed == 0.0
+            && seed.cost == Decimal::ZERO
+            && seed.tokens == 0;
         self.lane.lanes.register(
             &event.sub_session_id,
             parent,
             &event.agent,
             RegisterOptions {
-                activity: if seed.activity.is_empty() {
-                    "running".to_string()
-                } else {
+                activity: if !seed.activity.is_empty() {
                     seed.activity.clone()
+                } else if booting {
+                    "booting".to_string()
+                } else {
+                    "running".to_string()
                 },
-                state: seed.state,
+                state: if booting { LaneStateName::Booting } else { seed.state },
                 // A done lane re-spawning here is a replayed turn reusing
                 // its sub-session ids (completions for unknown lanes are
                 // dropped, so no spawn/complete race reaches this path) —
@@ -4302,7 +4443,9 @@ mod tests {
         let block: TranscriptBlock = working.into();
         let line = line_text(&render_block(&block, 200)[0]);
         assert!(line.contains("working · 3s"), "line was {line:?}");
-        assert!(line.contains("thinking"), "line was {line:?}");
+        // Liveness phases: before execution_start the honest note is
+        // `starting turn` (was the static `thinking` fallback).
+        assert!(line.contains("starting turn"), "line was {line:?}");
 
         // A running tool shows as the active branch of the live tree beneath
         // the pulse (not inline); the static 'thinking' fallback drops away.
@@ -5582,5 +5725,209 @@ mod tests {
             .blocks
             .iter()
             .any(|b| matches!(b, TranscriptBlock::ToolLine(_))));
+    }
+
+    // =====================================================================
+    // Liveness phases + lane booting (joint enhancement, both apps —
+    // mirrored by Python tests/test_ui_reducer_liveness.py)
+    // =====================================================================
+
+    fn execution_start(session_id: &str, ts: f64) -> ev::UIEvent {
+        ev::UIEvent::ExecutionStart(ev::ExecutionStart {
+            session_id: session_id.to_string(),
+            ts,
+            ..ev::ExecutionStart::default()
+        })
+    }
+
+    fn content_start(session_id: &str, block_type: &str, ts: f64) -> ev::UIEvent {
+        ev::UIEvent::ContentBlockStart(ev::ContentBlockStart {
+            session_id: session_id.to_string(),
+            ts,
+            block_type: block_type.to_string(),
+            ..ev::ContentBlockStart::default()
+        })
+    }
+
+    fn child_session_start(session_id: &str, parent: &str, ts: f64) -> ev::UIEvent {
+        ev::UIEvent::SessionStart(ev::SessionStart {
+            session_id: session_id.to_string(),
+            parent_id: Some(parent.to_string()),
+            ts,
+            ..ev::SessionStart::default()
+        })
+    }
+
+    fn last_working(host: &FakeHost) -> WorkingStatus {
+        host.blocks
+            .iter()
+            .filter_map(|b| match b {
+                TranscriptBlock::WorkingStatus(w) => Some(w.clone()),
+                _ => None,
+            })
+            .next_back()
+            .expect("working line mounted")
+    }
+
+    /// Mirrors Python `test_working_line_phase_transitions`: the validated
+    /// dead windows get honest notes — submit→`starting turn`,
+    /// execution_start→`waiting on model`, thinking block→`thinking` —
+    /// and real tool activity always wins.
+    #[test]
+    fn test_working_line_phase_transitions() {
+        let mut reducer = make_reducer("build");
+        reducer.handle(&prompt_submit(SID, "fix the bug", 0.0));
+        // Submitted, not executing: backend pre-turn hooks (~15s window).
+        assert_eq!(last_working(reducer.host()).activity, "starting turn");
+        // A child's execution_start must not advance the root phase.
+        reducer.handle(&execution_start("some-child", 0.5));
+        assert_eq!(last_working(reducer.host()).activity, "starting turn");
+        // Executing, no blocks yet: model prefill (~11s window).
+        reducer.handle(&execution_start(SID, 1.0));
+        assert_eq!(last_working(reducer.host()).activity, "waiting on model");
+        // Thinking blocks arrive as instant start/end pairs (content
+        // withheld) — the note reflects thinking while no tool runs.
+        reducer.handle(&content_start(SID, "thinking", 2.0));
+        assert_eq!(last_working(reducer.host()).activity, "thinking");
+        reducer.handle(&content_end(
+            SID,
+            None,
+            json!({"type": "thinking", "thinking": ""}),
+            2.0,
+        ));
+        assert_eq!(last_working(reducer.host()).activity, "thinking");
+        // Real tool activity wins over any phase note...
+        reducer.handle(&tool_pre(
+            SID,
+            "t1",
+            "bash",
+            json!({"command": "cargo test"}),
+            3.0,
+        ));
+        let working = last_working(reducer.host());
+        assert_eq!(working.activity, "$ cargo test");
+        // ...and a late execution_start never regresses the phase.
+        reducer.handle(&execution_start(SID, 3.5));
+        reducer.handle(&tool_post(
+            SID,
+            "t1",
+            "bash",
+            json!({"command": "cargo test"}),
+            json!({"output": "ok"}),
+            4.0,
+        ));
+        // Tool done → back to model time: the streaming-phase note.
+        assert_eq!(last_working(reducer.host()).activity, "thinking");
+    }
+
+    /// Mirrors Python `test_working_line_phase_note_skips_scripted_turns`:
+    /// demo turns keep their scripted presentation (empty note).
+    #[test]
+    fn test_working_line_phase_note_skips_scripted_turns() {
+        let mut reducer = TranscriptReducer::with_options(
+            FakeHost::new("chat"),
+            BlockIdAllocator::new(),
+            OutcomeLedger::new(),
+            LaneRegistry::new(),
+            ReducerOptions {
+                spec_lookup: Some(Box::new(|_| Some(TurnSpec::default()))),
+                pricing: pinned_pricing(),
+                ..ReducerOptions::default()
+            },
+        );
+        reducer.handle(&prompt_submit(SID, "scripted", 0.0));
+        reducer.handle(&execution_start(SID, 1.0));
+        // Scripted turns lazy-mount the working line; the phase machinery
+        // must not have minted one.
+        assert!(!reducer
+            .host()
+            .blocks
+            .iter()
+            .any(|b| matches!(b, TranscriptBlock::WorkingStatus(_))));
+    }
+
+    /// Mirrors Python `test_lane_booting_flips_to_running_on_first_child_event`:
+    /// spawn → child session_start is ~tens of seconds of bundle
+    /// composition — the lane opens as `booting` and flips on the child's
+    /// first event instead of showing zeroed telemetry.
+    #[test]
+    fn test_lane_booting_flips_to_running_on_first_child_event() {
+        let mut reducer = make_reducer("chat");
+        start_fanout(&mut reducer);
+        reducer.handle(&agent_spawned("researcher", "child-a", 1.0));
+        let lane = reducer.lanes().get("child-a").expect("lane registered");
+        assert_eq!(lane.lane.state, LaneStateName::Booting);
+        assert_eq!(lane.lane.activity, "booting");
+        // The child's session_start is its first sign of life.
+        reducer.handle(&child_session_start("child-a", SID, 38.0));
+        let lane = reducer.lanes().get("child-a").expect("lane still routed");
+        assert_eq!(lane.lane.state, LaneStateName::Running);
+        assert_eq!(lane.lane.activity, "running");
+        // Idempotent: later child events keep the normal running flow.
+        reducer.handle(&execution_start("child-a", 39.0));
+        let lane = reducer.lanes().get("child-a").expect("lane");
+        assert_eq!(lane.lane.state, LaneStateName::Running);
+    }
+
+    /// Mirrors Python `test_lane_booting_keeps_seeded_brief_activity`: a
+    /// runtime-seeded delegate brief stays the activity line through the
+    /// booting window and past the wake.
+    #[test]
+    fn test_lane_booting_keeps_seeded_brief_activity() {
+        let mut reducer = TranscriptReducer::with_options(
+            FakeHost::new("chat"),
+            BlockIdAllocator::new(),
+            OutcomeLedger::new(),
+            LaneRegistry::new(),
+            ReducerOptions {
+                lane_seed_lookup: Some(Box::new(|_| {
+                    Some(LaneSeed {
+                        activity: "survey crates".to_string(),
+                        ..LaneSeed::default()
+                    })
+                })),
+                pricing: pinned_pricing(),
+                ..ReducerOptions::default()
+            },
+        );
+        reducer.handle(&prompt_submit(SID, "fan out", 0.0));
+        reducer.handle(&agent_spawned("researcher", "child-a", 1.0));
+        let lane = reducer.lanes().get("child-a").expect("lane registered");
+        assert_eq!(lane.lane.state, LaneStateName::Booting);
+        assert_eq!(lane.lane.activity, "survey crates");
+        reducer.handle(&execution_start("child-a", 30.0));
+        let lane = reducer.lanes().get("child-a").expect("lane");
+        assert_eq!(lane.lane.state, LaneStateName::Running);
+        assert_eq!(lane.lane.activity, "survey crates"); // brief kept
+    }
+
+    /// Mirrors Python `test_lane_scripted_seed_never_boots`: demo seeds
+    /// carrying scripted telemetry keep their mockup-verbatim state.
+    #[test]
+    fn test_lane_scripted_seed_never_boots() {
+        let mut reducer = TranscriptReducer::with_options(
+            FakeHost::new("chat"),
+            BlockIdAllocator::new(),
+            OutcomeLedger::new(),
+            LaneRegistry::new(),
+            ReducerOptions {
+                lane_seed_lookup: Some(Box::new(|_| {
+                    Some(LaneSeed {
+                        activity: "scanning provider docs".to_string(),
+                        elapsed: 41.0,
+                        cost: "0.09".parse().expect("decimal"),
+                        tokens: 100_100,
+                        state: LaneStateName::Running,
+                    })
+                })),
+                pricing: pinned_pricing(),
+                ..ReducerOptions::default()
+            },
+        );
+        reducer.handle(&prompt_submit(SID, "fan out", 0.0));
+        reducer.handle(&agent_spawned("researcher", "child-a", 1.0));
+        let lane = reducer.lanes().get("child-a").expect("lane registered");
+        assert_eq!(lane.lane.state, LaneStateName::Running);
+        assert_eq!(lane.lane.activity, "scanning provider docs");
     }
 }

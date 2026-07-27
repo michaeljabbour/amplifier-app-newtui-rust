@@ -116,7 +116,8 @@ diagnosis renders — there is no scripted fallback of any kind.
 `AMPLIFIER_SERVE_CMD` overrides the backend command outright:
 
 ```sh
-AMPLIFIER_SERVE_CMD="uv run amplifier-newtui serve" cargo run --release
+# NOTE: the command runs with THIS repo as cwd — make it location-independent:
+AMPLIFIER_SERVE_CMD="uv run --project ~/dev/amplifier-app-newtui amplifier-newtui serve" cargo run --release
 ```
 
 The Python launcher's TUI-relevant flags are accepted and forwarded to the

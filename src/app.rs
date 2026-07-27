@@ -670,6 +670,10 @@ pub struct App {
     /// The boot-failure diagnosis already rendered — a trailing
     /// `BackendExited` (the failed backend's EOF) must not overwrite it.
     boot_failure_announced: bool,
+    /// Last few backend stderr lines — when the backend dies before
+    /// `session.started`, these are its dying words (e.g. a uv/venv error)
+    /// and get appended to the boot-failure diagnosis.
+    boot_chatter_tail: std::collections::VecDeque<String>,
     /// Last frame's hit-testing geometry, written by [`crate::ui::draw`].
     pub layout: RefCell<FrameLayout>,
     kitty_protocol: bool,
@@ -765,6 +769,7 @@ impl App {
             core_version: RefCell::new(String::new()),
             session_id: RefCell::new(String::new()),
             boot_failure_announced: false,
+            boot_chatter_tail: std::collections::VecDeque::new(),
             layout: RefCell::new(FrameLayout::default()),
             kitty_protocol,
             last_splash_frame: std::cell::Cell::new(0.0),
@@ -1024,6 +1029,25 @@ impl App {
         let booting = self.ui.borrow().splash.is_some();
         if booting {
             self.announce_boot_failure("backend exited before session.started");
+            // The backend's dying words (its stderr tail — e.g. a uv/venv
+            // error) are the actual diagnosis; render them under the banner.
+            let tail: Vec<String> = self.boot_chatter_tail.iter().cloned().collect();
+            if !tail.is_empty() {
+                let mut ui = self.ui.borrow_mut();
+                let id = self.allocator.borrow_mut().next_id();
+                let mut segments = vec![Segment {
+                    style_token: StyleToken::Dim,
+                    ..Segment::new("backend said: ")
+                }];
+                segments.push(Segment {
+                    style_token: StyleToken::Dim,
+                    ..Segment::new(tail.join(" ⏎ "))
+                });
+                let _ = ui.transcript.append(
+                    Answer { clickable: false, ..Answer::new(id, segments) }.into(),
+                    monotonic(),
+                );
+            }
         } else {
             // A dead backend can never deliver the in-flight turn's
             // `prompt_complete`: without this the working pulse stays
@@ -2402,6 +2426,10 @@ impl App {
     /// visible. FALLBACK only — once a structured `boot.progress` record has
     /// landed, the protocol phases own the status (chatter never overwrites).
     pub fn on_boot_chatter(&mut self, line: &str) {
+        self.boot_chatter_tail.push_back(line.chars().take(160).collect());
+        while self.boot_chatter_tail.len() > 3 {
+            self.boot_chatter_tail.pop_front();
+        }
         let mut ui = self.ui.borrow_mut();
         if ui.boot_progress_seen {
             return;
