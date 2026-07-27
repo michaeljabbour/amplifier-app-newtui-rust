@@ -3008,6 +3008,123 @@ status body, wired it into the router, and covered it with a test.";
         );
     }
 
+    // ------------------------------------------------------------------
+    // Main-chat delegate tail (joint enhancement with Python
+    // tests/test_flow_main_chat_tail.py): while a child lane streams, the
+    // most recently streaming lane's ┆-guttered tail renders under the
+    // working line in the MAIN transcript, labeled with the lane's short
+    // name — the same throttled text the lanes panel paints.
+    // ------------------------------------------------------------------
+
+    fn spawn_lane(app: &mut App, sub: &str, name: &str) {
+        app.handle_wire(wire(ev::UIEvent::AgentSpawned(ev::AgentSpawned {
+            session_id: SESSION.into(),
+            ts: 101.0,
+            agent: name.into(),
+            sub_session_id: sub.into(),
+            parent_session_id: SESSION.into(),
+            ..ev::AgentSpawned::default()
+        })));
+    }
+
+    fn child_delta(app: &mut App, sub: &str, text: &str) {
+        app.handle_wire(wire(ev::UIEvent::StreamBlockDelta(ev::StreamBlockDelta {
+            session_id: sub.into(),
+            ts: 102.0,
+            block_type: "text".into(),
+            text: text.into(),
+            ..ev::StreamBlockDelta::default()
+        })));
+    }
+
+    // Python: test_main_chat_tail_appears_under_working_line_while_child_streams
+    #[test]
+    fn test_main_chat_tail_appears_under_working_line_while_child_streams() {
+        let (mut app, _ops) = test_app();
+        app.handle_wire(prompt_submit("fan out"));
+        spawn_lane(&mut app, "s1", "researcher");
+        child_delta(&mut app, "s1", "I have the big picture from the README");
+        let text = draw_text(&app, 140, 32);
+        let labeled = "┆ researcher › I have the big picture from the README";
+        assert!(text.contains(labeled), "labeled delegate tail in frame:\n{text}");
+        // It renders under the working pulse, above the lanes panel strip.
+        let tail_at = text.find(labeled).expect("tail present");
+        let pulse_at = text.find("working").expect("working line present");
+        let panel_at = text.find("Agent lanes").expect("panel auto-opened");
+        assert!(pulse_at < tail_at, "tail sits under the working line:\n{text}");
+        assert!(tail_at < panel_at, "tail sits in the transcript, above the panel:\n{text}");
+        // The bottom-panel tail keeps its unlabeled byte-identical shape.
+        assert!(text.contains("┆ I have the big picture from the README"));
+    }
+
+    // Python: test_main_chat_tail_switches_to_most_recent_streamer
+    #[test]
+    fn test_main_chat_tail_switches_to_most_recent_streamer() {
+        let (mut app, _ops) = test_app();
+        app.handle_wire(prompt_submit("fan out"));
+        spawn_lane(&mut app, "s1", "researcher");
+        spawn_lane(&mut app, "s2", "coder");
+        child_delta(&mut app, "s1", "scanning provider docs");
+        let text = draw_text(&app, 140, 32);
+        assert!(text.contains("┆ researcher › scanning provider docs"), "{text}");
+        // The other lane streams — the main-chat tail follows it.
+        child_delta(&mut app, "s2", "migrating the store");
+        let text = draw_text(&app, 140, 32);
+        assert!(text.contains("┆ coder › migrating the store"), "{text}");
+        assert!(!text.contains("┆ researcher ›"), "old streamer's label left:\n{text}");
+    }
+
+    // Python: test_main_chat_tail_clears_on_lane_completion_and_turn_end
+    #[test]
+    fn test_main_chat_tail_clears_on_lane_completion_and_turn_end() {
+        let (mut app, _ops) = test_app();
+        app.handle_wire(prompt_submit("fan out"));
+        spawn_lane(&mut app, "s1", "researcher");
+        child_delta(&mut app, "s1", "scanning provider docs");
+        assert!(draw_text(&app, 140, 32).contains("┆ researcher › scanning provider docs"));
+        // Lane completion clears the shown tail (same lifecycle as the panel).
+        app.handle_wire(wire(ev::UIEvent::AgentCompleted(ev::AgentCompleted {
+            session_id: SESSION.into(),
+            ts: 103.0,
+            agent: "researcher".into(),
+            sub_session_id: "s1".into(),
+            parent_session_id: SESSION.into(),
+            result: "docs scanned".into(),
+            ..ev::AgentCompleted::default()
+        })));
+        assert!(!draw_text(&app, 140, 32).contains('›'), "tail cleared on completion");
+        // A second streamer, then turn end: the tail never survives the turn.
+        spawn_lane(&mut app, "s2", "coder");
+        child_delta(&mut app, "s2", "migrating the store");
+        assert!(draw_text(&app, 140, 32).contains("┆ coder › migrating the store"));
+        app.handle_wire(prompt_complete("done", 0, ""));
+        assert!(!draw_text(&app, 140, 32).contains('┆'), "tail cleared at turn end");
+    }
+
+    // Python: test_main_chat_tail_absent_when_lanes_panel_focused. Ratatui
+    // adaptation: this client has no panel keyboard focus — the equivalent
+    // "the delegate already fills the screen" state is a focused lane
+    // (enter on the auto-opened panel swaps the transcript), so that is
+    // what suppresses the main-chat tail here.
+    #[test]
+    fn test_main_chat_tail_absent_when_lanes_panel_focused() {
+        let (mut app, _ops) = test_app();
+        app.handle_wire(prompt_submit("fan out"));
+        spawn_lane(&mut app, "s1", "researcher");
+        child_delta(&mut app, "s1", "scanning provider docs");
+        assert!(draw_text(&app, 140, 32).contains("┆ researcher › scanning provider docs"));
+        // Enter on the auto-opened panel focuses the lane: its transcript
+        // fills the screen, so the main-chat tail must not render over it.
+        app.on_key("enter");
+        assert!(app.ui.borrow().transcript.focused_lane().is_some(), "lane focused");
+        let text = draw_text(&app, 140, 32);
+        assert!(!text.contains("┆ researcher ›"), "no labeled tail while focused:\n{text}");
+        // Esc returns to the parent; the buffered tail resumes immediately.
+        app.on_key("escape");
+        assert!(app.ui.borrow().transcript.focused_lane().is_none());
+        assert!(draw_text(&app, 140, 32).contains("┆ researcher › scanning provider docs"));
+    }
+
     /// Prints a real rendered frame (run: `cargo test -- --nocapture snapshot`).
     #[test]
     fn snapshot() {

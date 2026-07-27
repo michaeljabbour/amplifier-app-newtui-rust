@@ -507,11 +507,20 @@ impl ReducerHost for Shell {
     }
 
     fn lane_tail_updated(&mut self, text: &str) {
-        self.0.borrow_mut().lanes_panel.show_lane_tail(text);
+        let mut ui = self.0.borrow_mut();
+        ui.lanes_panel.show_lane_tail(text);
+        // Main-chat delegate tail (joint enhancement with Python): the same
+        // throttled text also feeds the transcript's under-pulse region via
+        // LiveTail's lane mode — the draw path labels it with the tailed
+        // lane's short name and skips it while a lane transcript fills the
+        // screen. Root preemption is built into show_lane_tail.
+        ui.live_tail.show_lane_tail(text);
     }
 
     fn lane_tail_cleared(&mut self) {
-        self.0.borrow_mut().lanes_panel.clear_lane_tail();
+        let mut ui = self.0.borrow_mut();
+        ui.lanes_panel.clear_lane_tail();
+        ui.live_tail.clear_lane_tail();
     }
 }
 

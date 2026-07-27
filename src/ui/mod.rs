@@ -296,8 +296,36 @@ fn strip_markup(markup: &str) -> String {
     re.replace_all(markup, "").replace("\\[", "[")
 }
 
+/// The main transcript's delegate-tail markup (joint enhancement with
+/// Python): while a child lane streams, the most recently streaming lane's
+/// `┆`-guttered tail — labeled with the lane's short name — renders under
+/// the working line. `None` when it must not render: no lane is in tail
+/// mode (root stream / lane done / turn end already cleared it), a focused
+/// lane fills the screen with its own transcript, or nothing is buffered.
+fn main_chat_tail_markup(app: &App) -> Option<String> {
+    let ui = app.ui.borrow();
+    if !ui.live_tail.lane_mode() || ui.transcript.focused_lane().is_some() {
+        return None;
+    }
+    let lanes = app.reducer.lanes();
+    let tailed = lanes.tail_lane()?;
+    // The lane's short label — the exact disambiguated name its panel row
+    // shows (`lane_labels`), so the two surfaces always agree.
+    let records = lanes.lanes();
+    let labels = crate::model::lanes::lane_labels(&records);
+    let label = records
+        .iter()
+        .position(|record| record.session_id == tailed.session_id)
+        .and_then(|index| labels.get(index).cloned())
+        .unwrap_or(tailed.lane.name);
+    let markup =
+        crate::ui::live_tail::labeled_lane_tail_markup(ui.live_tail.lane_text(), &label);
+    (!markup.is_empty()).then_some(markup)
+}
+
 pub fn draw(f: &mut Frame, app: &App) {
     let mut layout = FrameLayout::default();
+    let main_tail = main_chat_tail_markup(app);
     let ui = app.ui.borrow();
     let colors = &ui.colors;
     let area = f.area();
@@ -370,7 +398,7 @@ pub fn draw(f: &mut Frame, app: &App) {
         .split(area);
 
     draw_title(f, chunks[0], &ui, colors);
-    draw_transcript_region(f, chunks[1], &ui, colors, &mut layout);
+    draw_transcript_region(f, chunks[1], &ui, colors, main_tail.as_deref(), &mut layout);
     if palette_rows > 0 {
         draw_palette(f, chunks[2], &palette_rows_all, colors);
     }
@@ -425,6 +453,7 @@ fn draw_transcript_region(
     area: Rect,
     ui: &crate::app::UiState,
     colors: &ColorTable,
+    main_tail: Option<&str>,
     layout: &mut FrameLayout,
 ) {
     // Boot splash overlays the whole region while active.
@@ -477,6 +506,25 @@ fn draw_transcript_region(
         for row in segments_to_rows(&streaming_spans(&tail_source)) {
             plain.push(row.iter().map(|span| span.text.as_str()).collect());
             lines.push(to_ratatui_line(&row, Some(colors)));
+        }
+    }
+
+    // Main-chat delegate tail (same region, lane mode): while a child lane
+    // streams and the root is idle, its `┆`-guttered narration — labeled
+    // with the lane's short name — renders under the working line, exactly
+    // the panel tail's throttled text (see main_chat_tail_markup).
+    if let Some(markup) = main_tail {
+        let tail = strip_markup(markup);
+        if !tail.is_empty() {
+            lines.push(Line::default());
+            plain.push(String::new());
+            for tail_line in tail.lines() {
+                plain.push(tail_line.to_string());
+                lines.push(to_ratatui_line(
+                    &[seg(tail_line.to_string(), StyleToken::Dim)],
+                    Some(colors),
+                ));
+            }
         }
     }
 

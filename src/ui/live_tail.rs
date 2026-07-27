@@ -592,6 +592,14 @@ fn last_lines(text: &str, max_lines: Option<usize>) -> String {
 /// lines, `┆`-guttered, dim (DESIGN-SPEC §8). Pure function — unit-testable
 /// without a widget; content is escaped, never interpreted.
 pub fn lane_tail_markup(text: &str) -> String {
+    labeled_lane_tail_markup(text, "")
+}
+
+/// [`lane_tail_markup`] with the lane's short label leading the first
+/// rendered line (`┆ explorer › I have the big picture…`) — the main
+/// transcript's delegate-tail shape (joint enhancement with Python
+/// `lane_tail_markup(label=…)`). An empty label is the panel tail verbatim.
+pub fn labeled_lane_tail_markup(text: &str, label: &str) -> String {
     let lines: Vec<&str> = text
         .split('\n')
         .filter(|line| !line.trim().is_empty())
@@ -606,7 +614,14 @@ pub fn lane_tail_markup(text: &str) -> String {
     }
     let body = lines
         .iter()
-        .map(|line| format!("┆ {}", escape(line)))
+        .enumerate()
+        .map(|(index, line)| {
+            if index == 0 && !label.is_empty() {
+                format!("┆ {} › {}", escape(label), escape(line))
+            } else {
+                format!("┆ {}", escape(line))
+            }
+        })
         .collect::<Vec<_>>()
         .join("\n");
     format!("[$dim]{body}[/]")
@@ -635,6 +650,10 @@ pub struct LiveTail {
     last_paint: f64,
     paint_count: usize,
     lane_mode: bool,
+    /// The raw text behind the current lane-mode paint — the main
+    /// transcript's delegate tail re-renders it with the lane's label
+    /// at draw time (the label can move with the ▸ pin between paints).
+    lane_text: String,
     root_open: bool,
     // Reveal is a session-level preference: the box defaults to hidden
     // (a one-line peek hint), and once the user shows it, it stays shown
@@ -658,6 +677,7 @@ impl LiveTail {
             last_paint: 0.0,
             paint_count: 0,
             lane_mode: false,
+            lane_text: String::new(),
             root_open: false,
             revealed: false,
             painted: String::new(),
@@ -710,6 +730,7 @@ impl LiveTail {
     /// Reset for a new streaming block (`llm:stream_block_start`).
     pub fn open_stream(&mut self, block_type: &str, now: f64) {
         self.lane_mode = false; // root always preempts the lane tail (D4)
+        self.lane_text.clear();
         self.root_open = true;
         self.timer_pending = false;
         self.source.clear();
@@ -778,6 +799,7 @@ impl LiveTail {
             return;
         }
         self.lane_mode = true;
+        self.lane_text = text.to_string();
         self.painted = lane_tail_markup(text);
     }
 
@@ -787,7 +809,13 @@ impl LiveTail {
             return;
         }
         self.lane_mode = false;
+        self.lane_text.clear();
         self.painted.clear();
+    }
+
+    /// The raw text behind the lane-mode paint (empty outside lane mode).
+    pub fn lane_text(&self) -> &str {
+        &self.lane_text
     }
 
     /// Convenience: the consolidated Answer with evidence refs attached.
@@ -1359,6 +1387,19 @@ mod tests {
         let markup = lane_tail_markup("[red]not markup");
         assert!(markup.starts_with("[$dim]"));
         assert!(markup.contains("┆ \\[red]not markup")); // escaped — content is never interpreted
+    }
+
+    // Python: test_labeled_lane_tail_markup_prefixes_first_line_only
+    #[test]
+    fn test_labeled_lane_tail_markup_prefixes_first_line_only() {
+        let markup = labeled_lane_tail_markup("one\ntwo\nthree\nfour\n", "explorer");
+        assert_eq!(markup, "[$dim]┆ explorer › two\n┆ three\n┆ four[/]");
+        // Empty label degrades to the panel tail verbatim.
+        assert_eq!(labeled_lane_tail_markup("one\ntwo", ""), lane_tail_markup("one\ntwo"));
+        assert_eq!(labeled_lane_tail_markup("", "explorer"), "");
+        // Label content is escaped, never interpreted.
+        let markup = labeled_lane_tail_markup("hi", "[red]agent");
+        assert!(markup.contains("┆ \\[red]agent › hi"));
     }
 
     // Python: test_lane_mode_yields_to_root_stream_and_clears
