@@ -1,13 +1,32 @@
-# amplifier-newtui-rs — ratatui MVP
+# amplifier-newtui-rs
 
-A Rust/ratatui port of the Amplifier TUI experience, built for the Rust-migration
-evaluation (`docs` in the parent repo; unit-by-unit ledger in the repo-root
-`MIGRATION.md`). By default it is a **pure protocol client of the real Python
-`amplifier-newtui serve` backend** (amplifier-core untouched); `--demo` runs the
-scripted in-process demo with **no Python, no network** (the same explicit
-feature the Python app ships as `--demo`). There is no other scripted path: if
-the backend cannot spawn, the app renders the honest boot-failure diagnosis
-(`⊘ session failed to start · …` + the doctor hint) — never a silent demo.
+A Rust/ratatui port of the Amplifier TUI experience. By default it is a
+**pure protocol client of the real Python `amplifier-newtui serve` backend**
+(amplifier-core untouched); `--demo` runs the scripted in-process demo with
+**no Python, no network** (the same explicit feature the Python app ships as
+`--demo`). There is no other scripted path: if the backend cannot spawn, the
+app renders the honest boot-failure diagnosis (`⊘ session failed to start · …`
++ the doctor hint) — never a silent demo.
+
+This repo was extracted from `amplifier-app-newtui`'s `rust-mvp/` directory
+(history preserved via `git subtree split`); the unit-by-unit port ledger is
+the repo-root `MIGRATION.md`, parity evidence in `PARITY.md`, performance
+work in `PERFORMANCE.md` + `perf/`.
+
+## Relationship to the Python repo (`amplifier-app-newtui`)
+
+The Python repo is a **runtime dependency by architecture, not by build**:
+this crate builds and its offline test suite passes with no Python checkout
+anywhere. But the default run mode spawns the Python `amplifier-newtui serve`
+backend, and a handful of oracle/drift tests read the Python source to pin
+parity. Those paths resolve the checkout as:
+
+1. `AMPLIFIER_PY_CHECKOUT=<path to an amplifier-app-newtui checkout>` when set
+2. else the sibling directory `../amplifier-app-newtui` next to this repo
+
+When the checkout is absent, the drift-canary/oracle tests **skip loudly**
+(a `SKIPPING …` line on stderr, never a failure) and the launcher falls
+through to an installed `amplifier-newtui` on PATH.
 
 It deliberately mirrors the Python app's architecture so it reads as a port path,
 not a toy:
@@ -70,9 +89,15 @@ resolves to it.
 ```sh
 cargo run --release            # core-client: spawns the REAL serve backend (see below)
 cargo run --release -- --demo  # scripted in-process demo (explicit feature)
-cargo test --release           # reducer + render + cross-process protocol turn
+cargo test                     # full offline suite: reducer + render + cross-process protocol turn
 cargo test --release snapshot -- --nocapture   # print a rendered frame
+cargo test live_serve_end_to_end -- --ignored --nocapture  # LIVE e2e (real backend, real model call; needs the Python checkout or AMPLIFIER_SERVE_CMD)
 ```
+
+The offline suite needs only Rust + `python3` on PATH (for the
+`backend/serve_mock.py` fixture). With the Python checkout present
+(sibling or `AMPLIFIER_PY_CHECKOUT`), the drift-canary tests additionally
+pin the embedded pricing table against the Python source of truth.
 
 Alias (`.cargo/config.toml`): `cargo demo` = `cargo run -- --demo`.
 
@@ -80,13 +105,13 @@ Opt-in boot-milestone log: `AMPLIFIER_PERF_LOG=<path>` appends JSONL lines
 (`first_draw`, `session_started`, …) — the input to `PERFORMANCE.md`.
 
 The default runtime mirrors the Python launcher — real session by default,
-honest failure: when the crate sits inside the amplifier-app-newtui checkout
-(`rust-mvp/` next to `src/amplifier_app_newtui/`), it spawns the **real**
-backend `uv run amplifier-newtui serve` (`kernel/serve.py`, wrapping the live
-`RealRuntime` + `ApprovalBroker` — **zero changes to amplifier-core**).
-Outside the checkout it spawns the installed `amplifier-newtui serve` from
-PATH. If the spawn fails, the boot-failure diagnosis renders — there is no
-scripted fallback of any kind.
+honest failure: when a Python checkout is found (`AMPLIFIER_PY_CHECKOUT`, else
+the sibling `../amplifier-app-newtui`), it spawns the **real** backend
+`uv run --project <checkout> amplifier-newtui serve` (`kernel/serve.py`,
+wrapping the live `RealRuntime` + `ApprovalBroker` — **zero changes to
+amplifier-core**). Without a checkout it spawns the installed
+`amplifier-newtui serve` from PATH. If the spawn fails, the boot-failure
+diagnosis renders — there is no scripted fallback of any kind.
 
 `AMPLIFIER_SERVE_CMD` overrides the backend command outright:
 

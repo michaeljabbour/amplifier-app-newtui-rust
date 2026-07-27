@@ -362,21 +362,24 @@ fn serve_flag_args(flags: &LaunchFlags) -> Vec<String> {
     args
 }
 
-/// The repo root when this crate sits inside the amplifier-app-newtui
-/// checkout (`rust-mvp/` next to `src/amplifier_app_newtui/`) — the layout
-/// where the REAL `serve` backend is runnable via `uv run`.
+/// The Python `amplifier-app-newtui` checkout whose REAL `serve` backend is
+/// runnable via `uv run --project`: `AMPLIFIER_PY_CHECKOUT` when set, else
+/// the sibling `../amplifier-app-newtui` next to this crate (see
+/// [`amplifier_newtui_rs::py_checkout`]). Only a directory that actually
+/// contains `src/amplifier_app_newtui` qualifies — anything else falls
+/// through to the installed `amplifier-newtui` on PATH.
 fn repo_serve_root() -> Option<std::path::PathBuf> {
-    let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).parent()?;
-    root.join("src/amplifier_app_newtui")
-        .is_dir()
-        .then(|| root.to_path_buf())
+    let root = amplifier_newtui_rs::py_checkout();
+    root.join("src/amplifier_app_newtui").is_dir().then_some(root)
 }
 
 /// The backend to spawn for the default (core-client) runtime, with the
 /// launch flags appended, mirroring Python's launch order: an explicit
-/// `AMPLIFIER_SERVE_CMD` wins; otherwise the REAL `uv run amplifier-newtui
-/// serve` backend when the checkout is present (real session by default);
-/// otherwise the installed `amplifier-newtui serve` from PATH. There is no
+/// `AMPLIFIER_SERVE_CMD` wins; otherwise the REAL `uv run --project
+/// <checkout> amplifier-newtui serve` backend when a Python checkout is
+/// found (`AMPLIFIER_PY_CHECKOUT`, else the sibling `../amplifier-app-newtui`
+/// — real session by default); otherwise the installed `amplifier-newtui
+/// serve` from PATH. There is no
 /// scripted fallback: if the command cannot spawn, the boot-failure
 /// diagnosis renders (never a silent demo or mock).
 fn resolve_backend(
@@ -1902,6 +1905,27 @@ status body, wired it into the router, and covered it with a test.";
         // boot-failure diagnosis instead.
         let cmd = resolve_backend(None, None, &LaunchFlags::default());
         assert_eq!(cmd, ["amplifier-newtui", "serve"]);
+    }
+
+    /// `repo_serve_root` resolves the Python checkout through
+    /// `AMPLIFIER_PY_CHECKOUT` and only qualifies directories that actually
+    /// contain `src/amplifier_app_newtui`. (This is the only test in this
+    /// binary that touches the env var, so no cross-test race — the lib's
+    /// drift-canary tests run in a separate test binary/process.)
+    #[test]
+    fn test_repo_serve_root_env_checkout_resolution() {
+        let real = tempfile::tempdir().unwrap();
+        std::fs::create_dir_all(real.path().join("src/amplifier_app_newtui")).unwrap();
+        std::env::set_var("AMPLIFIER_PY_CHECKOUT", real.path());
+        assert_eq!(repo_serve_root(), Some(real.path().to_path_buf()));
+
+        // A directory without the Python package does NOT qualify — the
+        // launcher must fall through to PATH, never `uv run` into junk.
+        let junk = tempfile::tempdir().unwrap();
+        std::env::set_var("AMPLIFIER_PY_CHECKOUT", junk.path());
+        assert_eq!(repo_serve_root(), None);
+
+        std::env::remove_var("AMPLIFIER_PY_CHECKOUT");
     }
 
     // A backend that cannot be spawned boots into the exact

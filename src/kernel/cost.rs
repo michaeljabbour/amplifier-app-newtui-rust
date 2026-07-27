@@ -1552,11 +1552,13 @@ mod tests {
     /// Skips gracefully when the Python source is absent.
     #[test]
     fn test_embedded_fallback_pricing_matches_python_source() {
-        let py_path = Path::new(env!("CARGO_MANIFEST_DIR"))
-            .join("..")
-            .join("src/amplifier_app_newtui/kernel/cost.py");
+        let py_path = crate::py_checkout().join("src/amplifier_app_newtui/kernel/cost.py");
         if !py_path.is_file() {
-            eprintln!("skipping drift canary: {} not present", py_path.display());
+            eprintln!(
+                "SKIPPING drift canary: Python cost.py not found at {} — set \
+AMPLIFIER_PY_CHECKOUT or clone amplifier-app-newtui as a sibling of this repo",
+                py_path.display()
+            );
             return;
         }
         let source = fs::read_to_string(&py_path).unwrap();

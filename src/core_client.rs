@@ -324,19 +324,33 @@ mod tests {
     ///
     ///   cargo test live_serve_end_to_end -- --ignored --nocapture
     ///
-    /// Override the backend command with AMPLIFIER_SERVE_CMD (executed via
-    /// `sh -c` from the repo root, one directory above this crate).
+    /// Backend resolution: AMPLIFIER_SERVE_CMD wins (executed via `sh -c`
+    /// from the current directory); otherwise the Python checkout from
+    /// AMPLIFIER_PY_CHECKOUT (or the sibling `../amplifier-app-newtui`) is
+    /// `cd`-ed into and served via `uv run`. Skips loudly when neither is
+    /// available.
     #[test]
     #[ignore = "live: spawns the real Python backend and makes a real model call"]
     fn live_serve_end_to_end() {
-        let repo_root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
-            .parent()
-            .expect("rust-mvp lives inside the repo")
-            .to_path_buf();
-        let serve_cmd = std::env::var("AMPLIFIER_SERVE_CMD")
-            .unwrap_or_else(|_| "uv run amplifier-newtui serve".to_string());
-        let shell = format!("cd '{}' && exec {}", repo_root.display(), serve_cmd);
-        let cmd = vec!["/bin/sh".to_string(), "-c".to_string(), shell];
+        let cmd = if let Ok(serve_cmd) = std::env::var("AMPLIFIER_SERVE_CMD") {
+            vec!["/bin/sh".to_string(), "-c".to_string(), serve_cmd]
+        } else {
+            let checkout = crate::py_checkout();
+            if !checkout.join("src/amplifier_app_newtui").is_dir() {
+                eprintln!(
+                    "SKIPPING live_serve_end_to_end: Python checkout not found at {} — \
+set AMPLIFIER_PY_CHECKOUT (or AMPLIFIER_SERVE_CMD), or clone \
+amplifier-app-newtui as a sibling of this repo",
+                    checkout.display()
+                );
+                return;
+            }
+            let shell = format!(
+                "cd '{}' && exec uv run amplifier-newtui serve",
+                checkout.display()
+            );
+            vec!["/bin/sh".to_string(), "-c".to_string(), shell]
+        };
 
         let (tx, rx) = channel::<Msg>();
         let rt = CoreClientRuntime::spawn(&cmd, tx).expect("spawn live backend");
