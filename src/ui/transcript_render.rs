@@ -417,7 +417,7 @@ fn ws_tokens(text: &str) -> Vec<(String, bool)> {
 /// Continuation lines are left-padded by `hang` spaces so list-item bodies
 /// stay flush under their first word (hanging indent). Styles are preserved
 /// per token; a single word wider than `width` sits alone rather than looping.
-fn wrap_line(segs: &[Segment], width: usize, hang: usize) -> Vec<Line> {
+pub(crate) fn wrap_line(segs: &[Segment], width: usize, hang: usize) -> Vec<Line> {
     let total: usize = segs.iter().map(|s| cell_len(&s.text)).sum();
     if width == 0 || total <= width {
         return vec![segs.to_vec()]; // fits as-is — keep the original segment runs
@@ -1967,6 +1967,110 @@ mod tests {
             .max()
             .expect("non-empty render");
         assert!(narrow_widest <= 60);
+    }
+
+    /// A representative multi-paragraph markdown answer (bold, inline code,
+    /// bullets, a blockquote, long sentences) for the wide-width goldens —
+    /// the wrap-parity shape from the user's 192-column screenshot.
+    const WIDE_ANSWER_SOURCE: &str = "The Rust client is a **faithful port** of the Python TUI, \
+sharing the same protocol surface and the same rendering contracts across every block type. \
+It's a pure protocol client: it speaks `session.started`, `content_block:end`, and \
+`prompt_complete` over stdio and never imports the core.\n\
+\n\
+Key properties worth calling out here in some detail so the wrapping gets exercised properly:\n\
+\n\
+- The **reducer** consumes `UIEvent` records and produces durable transcript blocks, so replay \
+and live streaming converge on identical output every single time.\n\
+- Answers word-wrap at a comfortable reading measure so a wide terminal never stretches a \
+paragraph into an unreadably long line that nobody can comfortably read.\n\
+\n\
+> A blockquote callout with a long body also wraps under its gutter so the frame stays visually \
+attached to the quoted text at every width.\n\
+\n\
+Finally, inline code like `render_block(block, width)` and **bold emphasis** survive wrapping \
+because styles are preserved per token rather than per line, which is exactly what the golden \
+width matrix pins.";
+
+    /// Python-oracle wrapped lines for [`WIDE_ANSWER_SOURCE`] at width 192
+    /// (== the width-120 render: both cap at READING_MEASURE=100).
+    ///
+    /// Captured 2026-07-27 in the Python checkout with
+    /// `uv run python` over `Answer(id="a1", spans=answer_spans(SOURCE),
+    /// clickable=False)`, printing
+    /// `"".join(seg.text for seg in line)` for each line of
+    /// `transcript_render.render_block(block, width)` at widths 192/120/80.
+    const WIDE_ORACLE_192: &[&str] = &[
+        "The Rust client is a faithful port of the Python TUI, sharing the same protocol surface and the same",
+        "rendering contracts across every block type. It's a pure protocol client: it speaks session.started,",
+        "content_block:end, and prompt_complete over stdio and never imports the core.",
+        "",
+        "Key properties worth calling out here in some detail so the wrapping gets exercised properly:",
+        "",
+        "• The reducer consumes UIEvent records and produces durable transcript blocks, so replay and live",
+        "  streaming converge on identical output every single time.",
+        "• Answers word-wrap at a comfortable reading measure so a wide terminal never stretches a paragraph",
+        "  into an unreadably long line that nobody can comfortably read.",
+        "",
+        "▌ A blockquote callout with a long body also wraps under its gutter so the frame stays visually",
+        "  attached to the quoted text at every width.",
+        "",
+        "Finally, inline code like render_block(block, width) and bold emphasis survive wrapping because",
+        "styles are preserved per token rather than per line, which is exactly what the golden width matrix",
+        "pins.",
+    ];
+
+    /// Python-oracle wrapped lines for [`WIDE_ANSWER_SOURCE`] at width 80
+    /// (same capture as [`WIDE_ORACLE_192`]).
+    const WIDE_ORACLE_80: &[&str] = &[
+        "The Rust client is a faithful port of the Python TUI, sharing the same protocol",
+        "surface and the same rendering contracts across every block type. It's a pure",
+        "protocol client: it speaks session.started, content_block:end, and",
+        "prompt_complete over stdio and never imports the core.",
+        "",
+        "Key properties worth calling out here in some detail so the wrapping gets",
+        "exercised properly:",
+        "",
+        "• The reducer consumes UIEvent records and produces durable transcript blocks,",
+        "  so replay and live streaming converge on identical output every single time.",
+        "• Answers word-wrap at a comfortable reading measure so a wide terminal never",
+        "  stretches a paragraph into an unreadably long line that nobody can comfortably",
+        "  read.",
+        "",
+        "▌ A blockquote callout with a long body also wraps under its gutter so the frame",
+        "  stays visually attached to the quoted text at every width.",
+        "",
+        "Finally, inline code like render_block(block, width) and bold emphasis survive",
+        "wrapping because styles are preserved per token rather than per line, which is",
+        "exactly what the golden width matrix pins.",
+    ];
+
+    /// Wide-terminal wrap parity (user screenshot at 192 cols): the durable
+    /// answer's wrapped lines match the Python oracle byte-for-byte at
+    /// 192, 120 and 80 — the reading measure keeps 192 == 120, and 80
+    /// wraps at its own width. Runs on the real span pipeline
+    /// (`live_tail::answer_spans`), not a pinned span dump.
+    #[test]
+    fn test_answer_wrap_matches_python_oracle_at_wide_widths() {
+        let block: TranscriptBlock = Answer {
+            clickable: false,
+            ..Answer::new(
+                "a1",
+                crate::ui::live_tail::answer_spans(WIDE_ANSWER_SOURCE),
+            )
+        }
+        .into();
+        for (width, oracle) in [
+            (192usize, WIDE_ORACLE_192),
+            (120, WIDE_ORACLE_192),
+            (80, WIDE_ORACLE_80),
+        ] {
+            let got: Vec<String> = render_block(&block, width)
+                .iter()
+                .map(|line| line_plain(line))
+                .collect();
+            let want: Vec<String> = oracle.iter().map(|line| line.to_string()).collect();
+            assert_eq!(got, want, "python-oracle wrap divergence at width {width}");
+        }
     }
 
     /// Code fences and table rows are emitted verbatim — never re-wrapped —

@@ -3125,6 +3125,118 @@ status body, wired it into the router, and covered it with a test.";
         assert!(draw_text(&app, 140, 32).contains("┆ researcher › scanning provider docs"));
     }
 
+    /// Wide-terminal wrap parity through the real draw path (user
+    /// screenshot at 192 cols: answer text ran full-width with breaks
+    /// landing at the pane edge instead of Python's left-anchored
+    /// reading-measure wrap). Pins, at 192×50:
+    ///
+    /// - mid-stream the tail region is the one-line peek hint — never the
+    ///   raw unwrapped stream dump the draw path used to paint;
+    /// - a revealed tail word-wraps at the pane width (Textual Static
+    ///   fold parity) instead of clipping mid-word;
+    /// - the durable answer's rows equal the Python-oracle wrapped lines
+    ///   byte-for-byte (same fixture as `ui::transcript_render::
+    ///   test_answer_wrap_matches_python_oracle_at_wide_widths`, which
+    ///   also pins widths 120/80; capture noted there).
+    #[test]
+    fn test_answer_wrap_at_192_matches_python_oracle_in_draw() {
+        const SOURCE: &str = "The Rust client is a **faithful port** of the Python TUI, \
+sharing the same protocol surface and the same rendering contracts across every block type. \
+It's a pure protocol client: it speaks `session.started`, `content_block:end`, and \
+`prompt_complete` over stdio and never imports the core.\n\
+\n\
+Key properties worth calling out here in some detail so the wrapping gets exercised properly:\n\
+\n\
+- The **reducer** consumes `UIEvent` records and produces durable transcript blocks, so replay \
+and live streaming converge on identical output every single time.\n\
+- Answers word-wrap at a comfortable reading measure so a wide terminal never stretches a \
+paragraph into an unreadably long line that nobody can comfortably read.\n\
+\n\
+> A blockquote callout with a long body also wraps under its gutter so the frame stays visually \
+attached to the quoted text at every width.\n\
+\n\
+Finally, inline code like `render_block(block, width)` and **bold emphasis** survive wrapping \
+because styles are preserved per token rather than per line, which is exactly what the golden \
+width matrix pins.";
+        const ORACLE_192: &[&str] = &[
+            "The Rust client is a faithful port of the Python TUI, sharing the same protocol surface and the same",
+            "rendering contracts across every block type. It's a pure protocol client: it speaks session.started,",
+            "content_block:end, and prompt_complete over stdio and never imports the core.",
+            "",
+            "Key properties worth calling out here in some detail so the wrapping gets exercised properly:",
+            "",
+            "• The reducer consumes UIEvent records and produces durable transcript blocks, so replay and live",
+            "  streaming converge on identical output every single time.",
+            "• Answers word-wrap at a comfortable reading measure so a wide terminal never stretches a paragraph",
+            "  into an unreadably long line that nobody can comfortably read.",
+            "",
+            "▌ A blockquote callout with a long body also wraps under its gutter so the frame stays visually",
+            "  attached to the quoted text at every width.",
+            "",
+            "Finally, inline code like render_block(block, width) and bold emphasis survive wrapping because",
+            "styles are preserved per token rather than per line, which is exactly what the golden width matrix",
+            "pins.",
+        ];
+
+        let (mut app, _ops) = test_app();
+        app.on_resize(192, 50);
+        app.handle_wire(prompt_submit("Describe the client"));
+        let mut events = stream(SOURCE);
+        let end = events.pop().expect("stream ends with StreamBlockEnd");
+        for event in events {
+            app.handle_wire(event);
+        }
+
+        // Mid-stream, hidden (the default): the peek hint only.
+        let mid = draw_text(&app, 192, 50);
+        assert!(
+            mid.contains("▸ responding… — ctrl-g or click to show"),
+            "peek hint while hidden:\n{mid}"
+        );
+        assert!(
+            !mid.contains("faithful port"),
+            "raw stream must not dump while hidden:\n{mid}"
+        );
+
+        // Revealed (ctrl+g falls through to the live tail): the last lines
+        // show, word-wrapped at the pane width — never clipped mid-word.
+        app.on_key("ctrl+g");
+        let revealed: Vec<String> = draw_text(&app, 192, 50)
+            .lines()
+            .map(|row| row.trim_end().to_string())
+            .collect();
+        let tail_row = revealed
+            .iter()
+            .position(|row| row.ends_with("exactly what the golden"))
+            .unwrap_or_else(|| panic!("revealed tail wraps at the pane width:\n{revealed:?}"));
+        assert_eq!(revealed[tail_row + 1], " width matrix pins.");
+
+        // Stream close + prompt_complete: the durable answer's rows equal
+        // the Python-oracle lines (1-cell transcript gutter), left-anchored
+        // at the reading measure — the schema the user asked to match.
+        app.handle_wire(end);
+        app.handle_wire(usage(900, 120, 0, 0));
+        app.handle_wire(prompt_complete(SOURCE, 0, ""));
+        let rows: Vec<String> = draw_text(&app, 192, 50)
+            .lines()
+            .map(|row| row.trim_end().to_string())
+            .collect();
+        let expect: Vec<String> = ORACLE_192
+            .iter()
+            .map(|line| {
+                if line.is_empty() {
+                    String::new()
+                } else {
+                    format!(" {line}")
+                }
+            })
+            .collect();
+        assert!(
+            rows.windows(expect.len()).any(|window| window == expect),
+            "durable answer rows match the Python oracle at 192:\n{rows:#?}"
+        );
+    }
+
     /// Prints a real rendered frame (run: `cargo test -- --nocapture snapshot`).
     #[test]
     fn snapshot() {

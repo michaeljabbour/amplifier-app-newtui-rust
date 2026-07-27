@@ -52,11 +52,10 @@ use crate::app::App;
 use crate::model::blocks::{Segment as BlockSegment, StyleToken};
 use crate::ui::file_mentions::MentionStyle;
 use crate::ui::footer::{footer_left_segments, footer_right_text, footer_waiting_text, footer_wrap};
-use crate::ui::live_tail::streaming_spans;
 use crate::ui::palette::{command_row_cells, command_row_tokens, group_header_text, PaletteRow};
 use crate::ui::segments::to_ratatui_line;
 use crate::ui::transcript::block_margin_top;
-use crate::ui::transcript_render::render_block;
+use crate::ui::transcript_render::{render_block, wrap_line};
 
 /// Rows the open palette strip may occupy (rows beyond scroll are clipped).
 const PALETTE_MAX_ROWS: usize = 10;
@@ -499,13 +498,22 @@ fn draw_transcript_region(
     }
 
     // Live tail (region two): the mutable streaming peek under history.
-    let tail_source = ui.live_tail.visible_source();
-    if !tail_source.is_empty() {
+    // The LiveTail state machine decides the content (peek hint while
+    // hidden — the default — else the last MAX_ROOT_LINES lines), exactly
+    // like the Python Static's paint. Textual soft-wraps that content at
+    // the widget width; ratatui's Paragraph clips instead, so the rows
+    // word-wrap here at the pane width — without this, a streaming answer
+    // on a wide terminal ran full-width and cut mid-word rather than
+    // matching Python's schema (user screenshot at 192 cols).
+    let tail_segments = ui.live_tail.tail_segments();
+    if !tail_segments.is_empty() {
         lines.push(Line::default());
         plain.push(String::new());
-        for row in segments_to_rows(&streaming_spans(&tail_source)) {
-            plain.push(row.iter().map(|span| span.text.as_str()).collect());
-            lines.push(to_ratatui_line(&row, Some(colors)));
+        for row in segments_to_rows(&tail_segments) {
+            for wrapped in wrap_line(&row, width.max(20), 0) {
+                plain.push(wrapped.iter().map(|span| span.text.as_str()).collect());
+                lines.push(to_ratatui_line(&wrapped, Some(colors)));
+            }
         }
     }
 
@@ -519,11 +527,14 @@ fn draw_transcript_region(
             lines.push(Line::default());
             plain.push(String::new());
             for tail_line in tail.lines() {
-                plain.push(tail_line.to_string());
-                lines.push(to_ratatui_line(
-                    &[seg(tail_line.to_string(), StyleToken::Dim)],
-                    Some(colors),
-                ));
+                // Same Textual-fold parity as the root tail above: the
+                // Python Static wraps a long lane narration line rather
+                // than clipping it at the pane edge.
+                let row = [seg(tail_line.to_string(), StyleToken::Dim)];
+                for wrapped in wrap_line(&row, width.max(20), 0) {
+                    plain.push(wrapped.iter().map(|span| span.text.as_str()).collect());
+                    lines.push(to_ratatui_line(&wrapped, Some(colors)));
+                }
             }
         }
     }

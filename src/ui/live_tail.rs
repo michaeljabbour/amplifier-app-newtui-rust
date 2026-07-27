@@ -719,12 +719,58 @@ impl LiveTail {
 
     /// The collapsed-stream peek: one dim line naming the activity + how to show.
     pub fn reveal_hint(&self) -> String {
+        format!("[$dim]{}[/]", self.reveal_text())
+    }
+
+    /// The peek hint's plain text (shared by the markup and segment shapes).
+    fn reveal_text(&self) -> String {
         let label = if self.block_type == "thinking" {
             "thinking"
         } else {
             "responding"
         };
-        format!("[$dim]▸ {label}… — {REVEAL_HINT_KEY} or click to show[/]")
+        format!("▸ {label}… — {REVEAL_HINT_KEY} or click to show")
+    }
+
+    /// What the transcript's live-tail region shows this frame, as a flat
+    /// segment run (rows split on embedded `\n`) — the draw-path analogue
+    /// of the markup the Python `LiveTail` Static paints (`_paint_now`):
+    ///
+    /// - root stream closed → nothing;
+    /// - root stream hidden (the default) → the one-line dim peek hint;
+    /// - revealed → the last [`MAX_ROOT_LINES`] lines of the stream —
+    ///   thinking as dim italic plain text, text through
+    ///   [`streaming_spans`] (table holdback included).
+    ///
+    /// The previous draw path ignored this state machine and dumped the
+    /// whole raw stream (`visible_source`) full-width — on wide terminals
+    /// the streaming answer ran to the pane edge and clipped mid-word
+    /// instead of matching Python's peek-hint-then-measure-wrapped-answer
+    /// schema (user screenshot at 192 cols).
+    pub fn tail_segments(&self) -> Vec<Segment> {
+        if !self.root_open {
+            return Vec::new();
+        }
+        if !self.revealed {
+            return vec![seg_token(&self.reveal_text(), StyleToken::Dim)];
+        }
+        let lines: Vec<&str> = self.source.split('\n').collect();
+        let cut = visible_length(&lines);
+        let visible = if cut >= lines.len() {
+            self.source.clone()
+        } else {
+            lines[..cut].join("\n")
+        };
+        if visible.is_empty() {
+            return Vec::new();
+        }
+        if self.block_type == "thinking" {
+            return vec![Segment {
+                italic: true,
+                ..seg_token(&last_lines(&visible, Some(MAX_ROOT_LINES)), StyleToken::Dim)
+            }];
+        }
+        streaming_spans(&last_lines(&self.source, Some(MAX_ROOT_LINES)))
     }
 
     /// Reset for a new streaming block (`llm:stream_block_start`).
@@ -1274,6 +1320,58 @@ mod tests {
         tail.feed("considering the store layout", 0.0);
         assert_eq!(tail.block_type(), "thinking");
         assert!(tail.markup().starts_with("[italic $dim]"));
+    }
+
+    /// The transcript's live-tail region consumes the paint state machine,
+    /// not the raw stream (the draw path previously dumped the whole
+    /// unwrapped `visible_source` — full-width clipped text on wide
+    /// terminals): closed → nothing; hidden (the default) → the one-line
+    /// dim peek hint; revealed → only the last [`MAX_ROOT_LINES`] lines
+    /// through the streaming answer pipeline; consolidate clears it.
+    #[test]
+    fn test_tail_segments_respect_reveal_gate_and_line_clamp() {
+        let mut tail = LiveTail::new();
+        assert!(tail.tail_segments().is_empty()); // no stream open
+
+        tail.open_stream("text", 0.0);
+        for index in 0..10 {
+            tail.feed(&format!("line {index}\n"), 0.0);
+        }
+        let hidden = tail.tail_segments();
+        assert_eq!(hidden.len(), 1);
+        assert_eq!(hidden[0].text, "▸ responding… — ctrl-g or click to show");
+        assert_eq!(hidden[0].style_token, StyleToken::Dim);
+
+        tail.toggle_reveal(0.0);
+        let revealed: String = tail
+            .tail_segments()
+            .iter()
+            .map(|segment| segment.text.as_str())
+            .collect();
+        assert!(revealed.contains("line 9"), "newest line shown: {revealed}");
+        assert!(
+            !revealed.contains("line 3"),
+            "older lines clamped to MAX_ROOT_LINES: {revealed}"
+        );
+
+        let _ = tail.consolidate("b1");
+        assert!(tail.tail_segments().is_empty()); // stream closed → nothing
+    }
+
+    /// A revealed thinking stream paints as one dim italic plain-text
+    /// segment (Python `[italic $dim]…[/]`), never through the markdown
+    /// answer pipeline.
+    #[test]
+    fn test_tail_segments_thinking_is_dim_italic_plain() {
+        let mut tail = LiveTail::new();
+        tail.open_stream("thinking", 0.0);
+        tail.feed("weighing `options` here\n", 0.0);
+        tail.toggle_reveal(0.0);
+        let segments = tail.tail_segments();
+        assert_eq!(segments.len(), 1);
+        assert!(segments[0].italic);
+        assert_eq!(segments[0].style_token, StyleToken::Dim);
+        assert!(segments[0].text.contains("weighing `options` here"));
     }
 
     // Python: test_markup_for_caps_revealed_stream_to_max_lines
