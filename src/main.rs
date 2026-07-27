@@ -61,8 +61,7 @@ fn main() -> io::Result<()> {
     } else {
         let env_cmd = std::env::var("AMPLIFIER_SERVE_CMD").ok();
         let cmd = resolve_backend(env_cmd.as_deref(), repo_serve_root().as_deref(), &flags);
-        let runtime: Box<dyn runtime::Runtime> = match CoreClientRuntime::spawn(&cmd, tx.clone())
-        {
+        let runtime: Box<dyn runtime::Runtime> = match CoreClientRuntime::spawn(&cmd, tx.clone()) {
             Ok(rt) => Box::new(rt),
             Err(e) => {
                 boot_error = Some(format!("backend spawn failed ({}: {e})", cmd[0]));
@@ -81,7 +80,10 @@ fn main() -> io::Result<()> {
         // Same path as a structured serve `error` record before
         // session.started: splash dismissed, `⊘ session failed to start ·
         // <detail>` + the doctor hint rendered (ui/app_support.py parity).
-        app.handle_wire(WireEvent::Error { error: detail, error_type: "SpawnError".into() });
+        app.handle_wire(WireEvent::Error {
+            error: detail,
+            error_type: "SpawnError".into(),
+        });
     }
 
     let mut terminal = setup_terminal()?;
@@ -114,7 +116,10 @@ fn main() -> io::Result<()> {
             },
             Msg::Term(_) => {}
             Msg::Rt(ev) => {
-                if matches!(ev, amplifier_newtui_rs::protocol::WireEvent::SessionStarted { .. }) {
+                if matches!(
+                    ev,
+                    amplifier_newtui_rs::protocol::WireEvent::SessionStarted { .. }
+                ) {
                     perf.mark("session_started");
                 }
                 app.handle_wire(ev);
@@ -201,13 +206,20 @@ struct PerfLog {
 
 impl PerfLog {
     fn from_env() -> Self {
-        Self { start: std::time::Instant::now(), path: std::env::var("AMPLIFIER_PERF_LOG").ok() }
+        Self {
+            start: std::time::Instant::now(),
+            path: std::env::var("AMPLIFIER_PERF_LOG").ok(),
+        }
     }
 
     fn mark(&self, event: &str) {
         let Some(path) = &self.path else { return };
         let ms = self.start.elapsed().as_secs_f64() * 1000.0;
-        if let Ok(mut f) = std::fs::OpenOptions::new().create(true).append(true).open(path) {
+        if let Ok(mut f) = std::fs::OpenOptions::new()
+            .create(true)
+            .append(true)
+            .open(path)
+        {
             use std::io::Write as _;
             let _ = writeln!(f, "{{\"event\":\"{event}\",\"ms\":{ms:.1}}}");
         }
@@ -247,11 +259,9 @@ fn demo_app_with(
     // steer per step boundary and reads the LIVE mode for the pytest
     // approval gate (spec §4/§5).
     let steering = std::sync::Arc::clone(&app.steering);
-    runtime
-        .borrow()
-        .set_steer_source(Box::new(move || {
-            steering.consume_next_steer().map(|message| message.text)
-        }));
+    runtime.borrow().set_steer_source(Box::new(move || {
+        steering.consume_next_steer().map(|message| message.text)
+    }));
     let mode_shared = std::sync::Arc::clone(&app.ui.borrow().mode_shared);
     runtime
         .borrow()
@@ -370,7 +380,9 @@ fn serve_flag_args(flags: &LaunchFlags) -> Vec<String> {
 /// through to the installed `amplifier-newtui` on PATH.
 fn repo_serve_root() -> Option<std::path::PathBuf> {
     let root = amplifier_newtui_rs::py_checkout();
-    root.join("src/amplifier_app_newtui").is_dir().then_some(root)
+    root.join("src/amplifier_app_newtui")
+        .is_dir()
+        .then_some(root)
 }
 
 /// The backend to spawn for the default (core-client) runtime, with the
@@ -538,6 +550,11 @@ mod tests {
                 .borrow_mut()
                 .push(format!("approve:{ticket_id}:{choice}"));
         }
+        fn decide(&mut self, decision_id: &str, answer: &str) {
+            self.ops
+                .borrow_mut()
+                .push(format!("decision:{decision_id}:{answer}"));
+        }
         fn config_view(&mut self) -> amplifier_newtui_rs::model::config::ConfigSnapshotView {
             RuntimeAdapter::config_view(&mut self.base)
         }
@@ -614,16 +631,18 @@ mod tests {
     }
 
     fn usage(input: i64, output: i64, cache_read: i64, cache_write: i64) -> WireEvent {
-        wire(ev::UIEvent::ProviderResponseUsage(ev::ProviderResponseUsage {
-            session_id: SESSION.into(),
-            ts: 102.0,
-            input_tokens: input,
-            output_tokens: output,
-            cache_read,
-            cache_write,
-            model: "claude-sonnet-4-5".into(),
-            ..ev::ProviderResponseUsage::default()
-        }))
+        wire(ev::UIEvent::ProviderResponseUsage(
+            ev::ProviderResponseUsage {
+                session_id: SESSION.into(),
+                ts: 102.0,
+                input_tokens: input,
+                output_tokens: output,
+                cache_read,
+                cache_write,
+                model: "claude-sonnet-4-5".into(),
+                ..ev::ProviderResponseUsage::default()
+            },
+        ))
     }
 
     fn stream(answer: &str) -> Vec<WireEvent> {
@@ -754,7 +773,8 @@ status body, wired it into the router, and covered it with a test.";
         app.on_key("enter");
         assert!(app.ui.borrow().approval.is_none(), "bar closes on resolve");
         assert!(
-            ops.borrow().contains(&"approve:approval-1:Allow once".to_string()),
+            ops.borrow()
+                .contains(&"approve:approval-1:Allow once".to_string()),
             "answer routed by ticket id: {:?}",
             ops.borrow()
         );
@@ -770,12 +790,18 @@ status body, wired it into the router, and covered it with a test.";
         );
 
         let text = draw_text(&app, 100, 32);
-        assert!(text.contains("Add a health check endpoint"), "user line:\n{text}");
+        assert!(
+            text.contains("Add a health check endpoint"),
+            "user line:\n{text}"
+        );
         assert!(
             text.contains("Read 3 files · ran 2 shell commands"),
             "burst digest:\n{text}"
         );
-        assert!(text.contains("/health"), "streamed answer made durable:\n{text}");
+        assert!(
+            text.contains("/health"),
+            "streamed answer made durable:\n{text}"
+        );
         assert!(text.contains("+18/−0"), "turn rule diffstat:\n{text}");
         assert!(text.contains("$0.01"), "footer cost:\n{text}");
         // The journal recorded the ask (approval → /improve evidence).
@@ -823,7 +849,8 @@ status body, wired it into the router, and covered it with a test.";
         // Esc = Deny (spec §7).
         app.on_key("escape");
         assert!(
-            ops.borrow().contains(&"approve:approval-1:Deny".to_string()),
+            ops.borrow()
+                .contains(&"approve:approval-1:Deny".to_string()),
             "esc denies by ticket: {:?}",
             ops.borrow()
         );
@@ -857,7 +884,10 @@ status body, wired it into the router, and covered it with a test.";
             text.contains("continuing without the write"),
             "deny-and-continue note:\n{text}"
         );
-        assert!(text.contains("I left the endpoint out"), "denied answer:\n{text}");
+        assert!(
+            text.contains("I left the endpoint out"),
+            "denied answer:\n{text}"
+        );
     }
 
     // DESIGN-SPEC §7 parity: opening an approval posts the exact notice
@@ -903,7 +933,10 @@ status body, wired it into the router, and covered it with a test.";
         // Focus the lane through the public key path: the panel auto-opened
         // at fan-out; Enter on the empty composer focuses the selected lane
         // (spec §8 focus).
-        assert!(app.ui.borrow().lanes_panel.display(), "lanes panel auto-opened");
+        assert!(
+            app.ui.borrow().lanes_panel.display(),
+            "lanes panel auto-opened"
+        );
         app.on_key("enter");
         assert!(
             app.ui.borrow().transcript.focused_lane().is_some(),
@@ -992,8 +1025,7 @@ status body, wired it into the router, and covered it with a test.";
             assert!(ui.composer.has_class(&format!("mode-{expected}")));
             drop(ui);
             assert!(
-                footer_left_text(&app.footer_state())
-                    .starts_with(&format!("mode {expected}")),
+                footer_left_text(&app.footer_state()).starts_with(&format!("mode {expected}")),
                 "footer mode segment"
             );
         }
@@ -1050,7 +1082,10 @@ status body, wired it into the router, and covered it with a test.";
         app.on_key("/");
         assert!(app.ui.borrow().palette.is_open());
         let text = draw_text(&app, 100, 32);
-        assert!(text.contains("DURING"), "group headers show unfiltered:\n{text}");
+        assert!(
+            text.contains("DURING"),
+            "group headers show unfiltered:\n{text}"
+        );
 
         type_text(&mut app, "theme");
         {
@@ -1063,7 +1098,10 @@ status body, wired it into the router, and covered it with a test.";
         }
         app.on_key("enter");
         let ui = app.ui.borrow();
-        assert_eq!(ui.theme_name, "graphite", "builtin ran and cycled the theme");
+        assert_eq!(
+            ui.theme_name, "graphite",
+            "builtin ran and cycled the theme"
+        );
         assert_eq!(ui.notices.current(), Some("theme graphite"));
         assert!(!ui.palette.is_open(), "filter cleared after run");
         assert_eq!(ui.composer.text(), "", "composer cleared");
@@ -1122,7 +1160,10 @@ status body, wired it into the router, and covered it with a test.";
         let (mut app, _ops) = test_app();
         app.on_resize(40, 20);
         let state = app.footer_state();
-        assert!(footer_wrap(&state, 40).wrapped, "narrow width wraps the hints");
+        assert!(
+            footer_wrap(&state, 40).wrapped,
+            "narrow width wraps the hints"
+        );
         let text = draw_text(&app, 40, 20);
         let rows: Vec<&str> = text.lines().collect();
         let last = rows[rows.len() - 1];
@@ -1195,7 +1236,10 @@ status body, wired it into the router, and covered it with a test.";
         let mut app = demo_app_with(&tx, true, None, true);
         app.boot();
         app.on_resize(100, 32);
-        assert!(app.ui.borrow().splash.is_none(), "demo identity known at boot");
+        assert!(
+            app.ui.borrow().splash.is_none(),
+            "demo identity known at boot"
+        );
         assert_eq!(app.ui.borrow().bundle, "anchors");
         assert_eq!(app.ui.borrow().session_short, "e07d");
 
@@ -1251,7 +1295,11 @@ status body, wired it into the router, and covered it with a test.";
     // ------------------------------------------------------------------
 
     /// Draw once and return the recorded frame layout.
-    fn layout_after_draw(app: &App, width: u16, height: u16) -> amplifier_newtui_rs::ui::FrameLayout {
+    fn layout_after_draw(
+        app: &App,
+        width: u16,
+        height: u16,
+    ) -> amplifier_newtui_rs::ui::FrameLayout {
         let _ = draw_text(app, width, height);
         app.layout.borrow().clone()
     }
@@ -1325,7 +1373,8 @@ status body, wired it into the router, and covered it with a test.";
         app.on_mouse_down(layout.input.x + col as u16, layout.input.y + 1);
         assert!(app.ui.borrow().approval.is_none(), "bar closes on resolve");
         assert!(
-            ops.borrow().contains(&"approve:approval-1:Deny".to_string()),
+            ops.borrow()
+                .contains(&"approve:approval-1:Deny".to_string()),
             "clicked option confirmed by ticket: {:?}",
             ops.borrow()
         );
@@ -1346,7 +1395,10 @@ status body, wired it into the router, and covered it with a test.";
         let layout = layout_after_draw(&app, 140, 32);
         let (start, end) = layout.badge_span.expect("waiting badge painted inline");
         let text = draw_text(&app, 140, 32);
-        assert!(text.contains("1 decision waiting · ctrl-y"), "badge:\n{text}");
+        assert!(
+            text.contains("1 decision waiting · ctrl-y"),
+            "badge:\n{text}"
+        );
 
         app.on_mouse_down((start + end) / 2, layout.footer.y);
         let ui = app.ui.borrow();
@@ -1357,7 +1409,166 @@ status body, wired it into the router, and covered it with a test.";
         );
         drop(ui);
         let text = draw_text(&app, 140, 32);
-        assert!(text.contains("Deploy to prod?"), "listing shows the ask:\n{text}");
+        assert!(
+            text.contains("Deploy to prod?"),
+            "listing shows the ask:\n{text}"
+        );
+    }
+
+    /// The user-reported raw sprawl shape: a 14-line heredoc write.
+    fn heredoc_command() -> String {
+        let body: Vec<String> = (1..=14).map(|n| format!("print({n})")).collect();
+        format!("cat > /tmp/diag/build2.py <<'PY'\n{}\nPY", body.join("\n"))
+    }
+
+    fn park_heredoc_decision(app: &App) -> String {
+        use amplifier_newtui_rs::model::queues::DeferOptions;
+        let raw = heredoc_command();
+        let item = app
+            .needs_you
+            .defer(
+                &format!("Allow {raw}?"),
+                "outside configured project boundary without explicit authorization",
+                DeferOptions {
+                    choices: vec!["Allow once".into(), "Allow always".into(), "Deny".into()],
+                    action: raw,
+                    ..DeferOptions::default()
+                },
+            )
+            .expect("parked");
+        item.decision_id
+    }
+
+    // Closes the recorded NOT-WIRED gap (needs-you decision actions): with
+    // the listing open and the composer empty, a number key resolves that
+    // numbered decision with its first (allow) choice, narrates `Applying
+    // decision: …`, and routes the additive `decision` op to the runtime.
+    #[test]
+    fn test_needs_you_number_key_resolves_decision_and_sends_op() {
+        use amplifier_newtui_rs::model::blocks::TranscriptBlock;
+        let (mut app, ops) = test_app();
+        let decision_id = park_heredoc_decision(&app);
+        app.on_key("ctrl+y"); // mounts the listing (compact digest row)
+        let text = draw_text(&app, 140, 40);
+        assert!(
+            text.contains("Allow write /tmp/diag/build2.py (heredoc)?"),
+            "compact digest row:\n{text}"
+        );
+        assert!(
+            text.contains("why · outside configured project boundary"),
+            "why line under the row:\n{text}"
+        );
+        assert!(
+            !text.contains("print(3)"),
+            "raw heredoc never sprawls the listing"
+        );
+
+        app.on_key("1");
+        let answered = app
+            .needs_you
+            .items()
+            .into_iter()
+            .find(|item| item.decision_id == decision_id)
+            .expect("item");
+        assert_eq!(answered.answer, "Allow once");
+        assert!(ops
+            .borrow()
+            .contains(&format!("decision:{decision_id}:Allow once")));
+        let narrated = app.ui.borrow().transcript.blocks().into_iter().any(|block| {
+            matches!(block, TranscriptBlock::Narration(n) if n.text == "Applying decision: Allow once")
+        });
+        assert!(narrated, "Applying decision narration appended");
+        assert_eq!(app.footer_state().waiting, 0, "badge cleared");
+
+        // Guard: digits while the composer holds text stay ordinary typing.
+        let second = park_heredoc_decision(&app);
+        app.on_key("ctrl+y");
+        app.on_key("x");
+        app.on_key("1");
+        assert_eq!(app.ui.borrow().composer.text(), "x1");
+        let still_pending = app
+            .needs_you
+            .pending()
+            .iter()
+            .any(|item| item.decision_id == second);
+        assert!(still_pending, "typing never resolves decisions");
+    }
+
+    // The mouse half of the same gap: clicking a chip resolves with THAT
+    // chip's answer; clicking elsewhere on the row takes the first choice.
+    #[test]
+    fn test_needs_you_chip_click_resolves_decision() {
+        let (mut app, ops) = test_app();
+        let decision_id = park_heredoc_decision(&app);
+        app.on_key("ctrl+y");
+
+        let layout = layout_after_draw(&app, 140, 40);
+        let line_index = layout
+            .transcript_plain_lines
+            .iter()
+            .position(|line| line.contains("[Deny]"))
+            .expect("decision row painted");
+        let col = layout.transcript_plain_lines[line_index]
+            .find("[Deny]")
+            .expect("chip span")
+            + 1;
+        assert!(line_index >= layout.transcript_scroll, "row on screen");
+        let y = layout.transcript.y + (line_index - layout.transcript_scroll) as u16;
+        let x = layout.transcript.x + col as u16;
+        app.on_mouse_down(x, y);
+
+        let answered = app
+            .needs_you
+            .items()
+            .into_iter()
+            .find(|item| item.decision_id == decision_id)
+            .expect("item");
+        assert_eq!(answered.answer, "Deny", "the clicked chip's answer");
+        assert!(ops
+            .borrow()
+            .contains(&format!("decision:{decision_id}:Deny")));
+    }
+
+    // Plan drilldown (ctrl+n): default → +2 → +3 → back. The todo data is
+    // flat, so drilling widens the visible-row window (never a tree).
+    #[test]
+    fn test_plan_drilldown_key_cycles_rows_and_notices() {
+        use amplifier_newtui_rs::model::blocks::{TodoItem, TodoStatus};
+        let (mut app, _ops) = test_app();
+        // Hidden panel: honest no-op notice.
+        app.on_key("ctrl+n");
+        assert_eq!(
+            app.ui.borrow().notices.current(),
+            Some("no plan panel to drill")
+        );
+
+        {
+            let mut ui = app.ui.borrow_mut();
+            let items: Vec<TodoItem> = (0..10)
+                .map(|i| TodoItem {
+                    status: if i == 0 {
+                        TodoStatus::InProgress
+                    } else {
+                        TodoStatus::Pending
+                    },
+                    ..TodoItem::new(format!("step {i}"))
+                })
+                .collect();
+            ui.plan_panel.update_plan(items);
+            ui.plan_panel.show_panel();
+        }
+        app.on_key("ctrl+n");
+        assert_eq!(app.ui.borrow().notices.current(), Some("plan · +2 rows"));
+        assert_eq!(app.ui.borrow().plan_panel.plan_lines().len(), 1 + 7 + 1);
+        app.on_key("ctrl+n");
+        assert_eq!(app.ui.borrow().notices.current(), Some("plan · +3 rows"));
+        assert_eq!(app.ui.borrow().plan_panel.plan_lines().len(), 1 + 8 + 1);
+        app.on_key("ctrl+n");
+        assert_eq!(
+            app.ui.borrow().notices.current(),
+            Some("plan · default rows")
+        );
+        assert_eq!(app.ui.borrow().plan_panel.plan_lines().len(), 1 + 5 + 1);
     }
 
     // Adapts tests/test_flow_modes.py::test_mode_badge_click_cycles: a click
@@ -1373,7 +1584,10 @@ status body, wired it into the router, and covered it with a test.";
         let ui = app.ui.borrow();
         assert_eq!(ui.mode.id.as_str(), "chat", "badge click cycled the mode");
         let trust = ui.mode.trust_str;
-        assert_eq!(ui.notices.current(), Some(format!("mode chat · {trust}").as_str()));
+        assert_eq!(
+            ui.notices.current(),
+            Some(format!("mode chat · {trust}").as_str())
+        );
         drop(ui);
         // A click past the badge is composer body, not the badge.
         let layout = layout_after_draw(&app, 100, 32);
@@ -1416,23 +1630,41 @@ status body, wired it into the router, and covered it with a test.";
 
         // Wheel up twice: anchor releases; the view walks up 2 lines/notch.
         app.on_mouse_scroll(true, rect.x, rect.y);
-        assert!(!app.ui.borrow().transcript.follow(), "wheel-up released the anchor");
+        assert!(
+            !app.ui.borrow().transcript.follow(),
+            "wheel-up released the anchor"
+        );
         app.on_mouse_scroll(true, rect.x, rect.y);
-        assert_eq!(layout_after_draw(&app, 100, 12).transcript_scroll, bottom - 4);
+        assert_eq!(
+            layout_after_draw(&app, 100, 12).transcript_scroll,
+            bottom - 4
+        );
 
         // Wheel down while still above the bottom: no re-arm yet.
         app.on_mouse_scroll(false, rect.x, rect.y);
-        assert!(!app.ui.borrow().transcript.follow(), "not at the bottom yet");
-        assert_eq!(layout_after_draw(&app, 100, 12).transcript_scroll, bottom - 2);
+        assert!(
+            !app.ui.borrow().transcript.follow(),
+            "not at the bottom yet"
+        );
+        assert_eq!(
+            layout_after_draw(&app, 100, 12).transcript_scroll,
+            bottom - 2
+        );
 
         // Wheel down to the bottom: the anchor re-arms.
         app.on_mouse_scroll(false, rect.x, rect.y);
-        assert!(app.ui.borrow().transcript.follow(), "back at bottom re-arms follow");
+        assert!(
+            app.ui.borrow().transcript.follow(),
+            "back at bottom re-arms follow"
+        );
         assert_eq!(layout_after_draw(&app, 100, 12).transcript_scroll, bottom);
 
         // A wheel outside the transcript region is ignored.
         app.on_mouse_scroll(true, layout.footer.x, layout.footer.y);
-        assert!(app.ui.borrow().transcript.follow(), "footer wheel does not scroll");
+        assert!(
+            app.ui.borrow().transcript.follow(),
+            "footer wheel does not scroll"
+        );
     }
 
     // Adapts the lanes-panel click half of tests/test_ui_lanes.py: a click
@@ -1534,7 +1766,10 @@ status body, wired it into the router, and covered it with a test.";
         let copied = recording_copier(&mut app, true);
 
         let text = drag_select_rows(&mut app, 3);
-        assert!(text.contains("selection line 0"), "anchor row selected: {text}");
+        assert!(
+            text.contains("selection line 0"),
+            "anchor row selected: {text}"
+        );
         assert_eq!(text.lines().count(), 3, "three rendered rows: {text:?}");
         assert!(
             app.ui.borrow().selection_settle_deadline.is_some(),
@@ -1600,7 +1835,10 @@ status body, wired it into the router, and covered it with a test.";
             Some(format!("copied · {chars} chars").as_str()),
             "Python's exact explicit-copy notice"
         );
-        assert!(app.ui.borrow().selection.is_none(), "selection cleared by the copy");
+        assert!(
+            app.ui.borrow().selection.is_none(),
+            "selection cleared by the copy"
+        );
 
         // Nothing selected, idle → quit (like ctrl+d).
         app.on_key("ctrl+c");
@@ -1649,10 +1887,16 @@ status body, wired it into the router, and covered it with a test.";
         let rect = layout.transcript;
         app.on_mouse_down(rect.x + 5, rect.y);
         app.on_mouse_up(rect.x + 5, rect.y);
-        assert!(app.ui.borrow().selection.is_none(), "plain click cleared it");
+        assert!(
+            app.ui.borrow().selection.is_none(),
+            "plain click cleared it"
+        );
         assert_eq!(app.selected_text(), "", "nothing left to copy");
         app.tick();
-        assert!(copied.borrow().is_empty(), "no settled copy after the clear");
+        assert!(
+            copied.borrow().is_empty(),
+            "no settled copy after the clear"
+        );
     }
 
     // Character-ranged selection (terminal semantics — upgraded from the
@@ -1702,13 +1946,24 @@ status body, wired it into the router, and covered it with a test.";
         let mut terminal = Terminal::new(TestBackend::new(100, 32)).unwrap();
         terminal.draw(|f| ui::draw(f, &app)).unwrap();
         let buffer = terminal.backend().buffer();
-        let reversed =
-            |x: u16, y: u16| buffer[(x, y)].modifier.contains(Modifier::REVERSED);
-        assert!(!reversed(rect.x + 9, y0), "cell before the anchor column stays plain");
+        let reversed = |x: u16, y: u16| buffer[(x, y)].modifier.contains(Modifier::REVERSED);
+        assert!(
+            !reversed(rect.x + 9, y0),
+            "cell before the anchor column stays plain"
+        );
         assert!(reversed(rect.x + 10, y0), "anchor column highlighted");
-        assert!(reversed(rect.x + 15, y0), "first line highlighted to its end");
-        assert!(reversed(rect.x + 3, y0 + 2), "head column highlighted (inclusive)");
-        assert!(!reversed(rect.x + 4, y0 + 2), "cell beyond the head column stays plain");
+        assert!(
+            reversed(rect.x + 15, y0),
+            "first line highlighted to its end"
+        );
+        assert!(
+            reversed(rect.x + 3, y0 + 2),
+            "head column highlighted (inclusive)"
+        );
+        assert!(
+            !reversed(rect.x + 4, y0 + 2),
+            "cell beyond the head column stays plain"
+        );
     }
 
     // Columns are terminal cells: a drag cell in the MIDDLE of a wide glyph
@@ -1736,13 +1991,16 @@ status body, wired it into the router, and covered it with a test.";
         app.on_mouse_down(rect.x + 1, y0);
         app.on_mouse_drag(rect.x + 2, y0);
         app.on_mouse_up(rect.x + 2, y0);
-        assert_eq!(app.selected_text(), "你好", "both straddled glyphs included");
+        assert_eq!(
+            app.selected_text(),
+            "你好",
+            "both straddled glyphs included"
+        );
 
         let mut terminal = Terminal::new(TestBackend::new(100, 32)).unwrap();
         terminal.draw(|f| ui::draw(f, &app)).unwrap();
         let buffer = terminal.backend().buffer();
-        let reversed =
-            |x: u16, y: u16| buffer[(x, y)].modifier.contains(Modifier::REVERSED);
+        let reversed = |x: u16, y: u16| buffer[(x, y)].modifier.contains(Modifier::REVERSED);
         assert!(reversed(rect.x, y0), "你 highlighted from its first cell");
         assert!(!reversed(rect.x + 4, y0), "space after 好 stays plain");
         assert!(!reversed(rect.x + 5, y0), "'o' stays plain");
@@ -1788,14 +2046,20 @@ status body, wired it into the router, and covered it with a test.";
             action: "creating".into(),
             detail: String::new(),
         });
-        assert_eq!(app.ui.borrow().splash.as_ref().unwrap().status(), "creating");
+        assert_eq!(
+            app.ui.borrow().splash.as_ref().unwrap().status(),
+            "creating"
+        );
 
         app.handle_wire(WireEvent::SessionStarted {
             session_id: "core-0123456".into(),
             bundle: "newtui".into(),
             model: "claude-sonnet-4-5".into(),
         });
-        assert!(app.ui.borrow().splash.is_none(), "identity dissolves the splash");
+        assert!(
+            app.ui.borrow().splash.is_none(),
+            "identity dissolves the splash"
+        );
     }
 
     // ------------------------------------------------------------------
@@ -1879,8 +2143,16 @@ status body, wired it into the router, and covered it with a test.";
             }
         );
         let forwarded = [
-            "--bundle", "newtui", "--provider", "anthropic", "--model", "claude-x", "--mode",
-            "plan", "--resume", "core-0123",
+            "--bundle",
+            "newtui",
+            "--provider",
+            "anthropic",
+            "--model",
+            "claude-x",
+            "--mode",
+            "plan",
+            "--resume",
+            "core-0123",
         ];
 
         // AMPLIFIER_SERVE_CMD wins, with the flags appended to it too.
@@ -1893,11 +2165,17 @@ status body, wired it into the router, and covered it with a test.";
 
         // Repo layout → the REAL serve backend by default (uv --project).
         let cmd = resolve_backend(None, Some(std::path::Path::new("/checkout")), &flags);
-        let expected: Vec<&str> =
-            ["uv", "run", "--project", "/checkout", "amplifier-newtui", "serve"]
-                .into_iter()
-                .chain(forwarded)
-                .collect();
+        let expected: Vec<&str> = [
+            "uv",
+            "run",
+            "--project",
+            "/checkout",
+            "amplifier-newtui",
+            "serve",
+        ]
+        .into_iter()
+        .chain(forwarded)
+        .collect();
         assert_eq!(cmd, expected);
 
         // No checkout → the installed `amplifier-newtui serve` from PATH.
@@ -1945,7 +2223,10 @@ status body, wired it into the router, and covered it with a test.";
             error_type: "SpawnError".into(),
         });
         assert!(app.ui.borrow().splash.is_none(), "splash dismissed");
-        assert_eq!(app.ui.borrow().notices.current(), Some("session failed to start"));
+        assert_eq!(
+            app.ui.borrow().notices.current(),
+            Some("session failed to start")
+        );
         let text = flat_text(&app);
         assert!(
             text.contains(
@@ -1965,7 +2246,10 @@ status body, wired it into the router, and covered it with a test.";
             Ok(Msg::Rt(WireEvent::Error { error, .. })) => error,
             _ => panic!("expected an error record on the app-loop queue"),
         };
-        assert!(error.contains("backend not running"), "honest error: {error}");
+        assert!(
+            error.contains("backend not running"),
+            "honest error: {error}"
+        );
     }
 
     // The serve boot-failure record (`{"type":"error",...}` before
@@ -1978,8 +2262,14 @@ status body, wired it into the router, and covered it with a test.";
             error: "no provider configured".into(),
             error_type: "RuntimeError".into(),
         });
-        assert!(app.ui.borrow().splash.is_none(), "splash dismissed immediately");
-        assert_eq!(app.ui.borrow().notices.current(), Some("session failed to start"));
+        assert!(
+            app.ui.borrow().splash.is_none(),
+            "splash dismissed immediately"
+        );
+        assert_eq!(
+            app.ui.borrow().notices.current(),
+            Some("session failed to start")
+        );
         let text = flat_text(&app);
         assert!(
             text.contains("⊘ session failed to start · no provider configured"),
@@ -2016,7 +2306,10 @@ status body, wired it into the router, and covered it with a test.";
         app.on_boot_chatter("exited with code 2");
         app.on_backend_exited();
         assert!(app.ui.borrow().splash.is_none(), "splash dismissed");
-        assert_eq!(app.ui.borrow().notices.current(), Some("session failed to start"));
+        assert_eq!(
+            app.ui.borrow().notices.current(),
+            Some("session failed to start")
+        );
         let text = flat_text(&app);
         assert!(
             text.contains("⊘ session failed to start · backend exited before session.started"),
@@ -2029,7 +2322,10 @@ status body, wired it into the router, and covered it with a test.";
                 && text.contains("os error 2"),
             "stderr tail rendered:\n{text}"
         );
-        assert!(!text.contains("warming up"), "tail capped to last 3 lines:\n{text}");
+        assert!(
+            !text.contains("warming up"),
+            "tail capped to last 3 lines:\n{text}"
+        );
 
         // The failed backend's EOF trails its own error record: the
         // rendered diagnosis must not be clobbered by a second notice.
@@ -2061,7 +2357,10 @@ status body, wired it into the router, and covered it with a test.";
             app.ui.borrow().notices.current(),
             Some("turn failed · provider auth expired")
         );
-        assert!(app.ui.borrow().splash.is_none(), "no boot diagnosis mid-turn");
+        assert!(
+            app.ui.borrow().splash.is_none(),
+            "no boot diagnosis mid-turn"
+        );
 
         app.on_backend_exited();
         assert_eq!(
@@ -2089,7 +2388,10 @@ status body, wired it into the router, and covered it with a test.";
         );
         assert!(!app.ui.borrow().turn_active, "turn settled");
         let text = flat_text(&app);
-        assert!(text.contains("Interrupted. Goal: first turn."), "recap:\n{text}");
+        assert!(
+            text.contains("Interrupted. Goal: first turn."),
+            "recap:\n{text}"
+        );
         assert!(!app.reducer.ledger.last_shipped(), "nothing shipped");
         assert_eq!(
             app.ui.borrow().notices.current(),
@@ -2216,13 +2518,21 @@ status body, wired it into the router, and covered it with a test.";
     fn test_resume_hint_exact_text_after_session_started() {
         let mut app = boot_pending_app();
         assert_eq!(app.resume_session_id(), "");
-        assert_eq!(resume_hint(&app.resume_session_id()), None, "no id · no hint");
+        assert_eq!(
+            resume_hint(&app.resume_session_id()),
+            None,
+            "no id · no hint"
+        );
         app.handle_wire(WireEvent::SessionStarted {
             session_id: "core-0123456789abcdef".into(),
             bundle: "newtui".into(),
             model: "claude-sonnet-4-5".into(),
         });
-        assert_eq!(app.resume_session_id(), "core-0123456789abcdef", "FULL id kept");
+        assert_eq!(
+            app.resume_session_id(),
+            "core-0123456789abcdef",
+            "FULL id kept"
+        );
         assert_eq!(
             resume_hint(&app.resume_session_id()).as_deref(),
             Some(
@@ -2250,7 +2560,10 @@ status body, wired it into the router, and covered it with a test.";
         (app, rx)
     }
 
-    fn blocks_of(app: &App, kind: &str) -> Vec<amplifier_newtui_rs::model::blocks::TranscriptBlock> {
+    fn blocks_of(
+        app: &App,
+        kind: &str,
+    ) -> Vec<amplifier_newtui_rs::model::blocks::TranscriptBlock> {
         app.ui
             .borrow()
             .transcript
@@ -2286,7 +2599,10 @@ status body, wired it into the router, and covered it with a test.";
         let (app, _rx) = demo_seed_done();
         let blocks = app.ui.borrow().transcript.blocks();
         let TranscriptBlock::SessionBanner(banner) = &blocks[0] else {
-            panic!("first block is the session banner, got {:?}", blocks[0].kind());
+            panic!(
+                "first block is the session banner, got {:?}",
+                blocks[0].kind()
+            );
         };
         assert_eq!(
             (banner.headline.as_str(), banner.detail.as_str()),
@@ -2311,7 +2627,10 @@ status body, wired it into the router, and covered it with a test.";
         };
         assert_eq!(rule.checkpoint_id, "t1");
         let text = draw_text(&app, 120, 40);
-        assert!(text.contains(DEMO_BANNER.0), "banner headline renders:\n{text}");
+        assert!(
+            text.contains(DEMO_BANNER.0),
+            "banner headline renders:\n{text}"
+        );
     }
 
     // The protocol half of the session-banner wiring: `session.started`
@@ -2354,7 +2673,10 @@ status body, wired it into the router, and covered it with a test.";
         let TranscriptBlock::Ledger(ledger) = ledgers.last().expect("ledger block") else {
             unreachable!()
         };
-        assert_eq!((ledger.session.as_str(), ledger.bundle.as_str()), ("e07d", "anchors"));
+        assert_eq!(
+            (ledger.session.as_str(), ledger.bundle.as_str()),
+            ("e07d", "anchors")
+        );
         assert_eq!(ledger.turns, 1);
         assert_eq!(ledger.spend, Decimal::from_str("0.57").unwrap());
         assert_eq!((ledger.shipped, ledger.answer_only), (0, 1));
@@ -2395,8 +2717,7 @@ status body, wired it into the router, and covered it with a test.";
         click_block(&mut app, &answer_id);
 
         let evidences = blocks_of(&app, "evidence");
-        let TranscriptBlock::Evidence(evidence) = evidences.last().expect("evidence block")
-        else {
+        let TranscriptBlock::Evidence(evidence) = evidences.last().expect("evidence block") else {
             unreachable!()
         };
         assert_eq!(evidence.links.len(), DEMO_EVIDENCE.len());
@@ -2600,7 +2921,10 @@ status body, wired it into the router, and covered it with a test.";
         assert_eq!(app.steering.pending_steers().len(), 1);
 
         app.handle_wire(prompt_complete("done", 0, ""));
-        assert!(blocks_of(&app, "steer_echo").is_empty(), "echo removed at discard");
+        assert!(
+            blocks_of(&app, "steer_echo").is_empty(),
+            "echo removed at discard"
+        );
         assert!(app.steering.pending_steers().is_empty());
         assert_eq!(
             app.ui.borrow().notices.current(),
@@ -2678,14 +3002,19 @@ status body, wired it into the router, and covered it with a test.";
     #[test]
     fn test_focus_lane_child_transcript_banner_and_esc_back() {
         use amplifier_newtui_rs::model::blocks::TranscriptBlock;
-        use amplifier_newtui_rs::ui::demo_wiring::{demo_lane_by_name, AGENTS_PROMPT, DEMO_SESSION_ID};
+        use amplifier_newtui_rs::ui::demo_wiring::{
+            demo_lane_by_name, AGENTS_PROMPT, DEMO_SESSION_ID,
+        };
         use amplifier_newtui_rs::ui::needs_you::focused_lane_banner;
         let (mut app, rx) = demo_seed_done();
         app.submit_prompt(AGENTS_PROMPT);
         drain_demo(&mut app, &rx, |app| {
             app.reducer.ledger.checkpoints().len() == 2 && !app.ui.borrow().turn_active
         });
-        assert!(app.ui.borrow().lanes_panel.display(), "panel auto-opened at fan-out");
+        assert!(
+            app.ui.borrow().lanes_panel.display(),
+            "panel auto-opened at fan-out"
+        );
 
         // ↓ then Enter focuses the second lane (coder).
         app.on_key("down");
@@ -2702,7 +3031,10 @@ status body, wired it into the router, and covered it with a test.";
         let TranscriptBlock::SessionBanner(banner) = &blocks[0] else {
             panic!("focus banner first, got {:?}", blocks[0].kind());
         };
-        assert_eq!(banner.focus_note, focused_lane_banner("coder", DEMO_SESSION_ID));
+        assert_eq!(
+            banner.focus_note,
+            focused_lane_banner("coder", DEMO_SESSION_ID)
+        );
         assert_eq!(
             banner.focus_note,
             "focused: coder · subagent of e07de0 · own context window \
@@ -2795,11 +3127,17 @@ status body, wired it into the router, and covered it with a test.";
 
         app.on_key("ctrl+g");
         assert!(expanded(&app));
-        assert_eq!(app.ui.borrow().notices.current(), Some("thinking · expanded"));
+        assert_eq!(
+            app.ui.borrow().notices.current(),
+            Some("thinking · expanded")
+        );
 
         app.on_key("ctrl+g");
         assert!(!expanded(&app));
-        assert_eq!(app.ui.borrow().notices.current(), Some("thinking · collapsed"));
+        assert_eq!(
+            app.ui.borrow().notices.current(),
+            Some("thinking · collapsed")
+        );
     }
 
     // Adapts tests/test_flow_thinking_block.py::test_ctrl_g_falls_back_to_
@@ -2875,7 +3213,10 @@ status body, wired it into the router, and covered it with a test.";
         app.on_key("enter");
         drain_demo(&mut app, &rx, |app| app.ui.borrow().approval.is_some());
         assert!(!app.ui.borrow().plan_items.is_empty(), "plan landed");
-        assert!(!app.ui.borrow().plan_panel.display(), "ladder: hidden below 90 cols");
+        assert!(
+            !app.ui.borrow().plan_panel.display(),
+            "ladder: hidden below 90 cols"
+        );
         assert!(
             footer_left_text(&app.footer_state()).contains("Plan"),
             "count-only in the footer"
@@ -2905,7 +3246,11 @@ status body, wired it into the router, and covered it with a test.";
         {
             let ui = app.ui.borrow();
             assert!(!ui.palette.is_open(), "zero matches → strip hidden…");
-            assert_eq!(ui.palette.filter_text(), Some("/zzz"), "…but the filter is live");
+            assert_eq!(
+                ui.palette.filter_text(),
+                Some("/zzz"),
+                "…but the filter is live"
+            );
         }
 
         app.on_key("escape");
@@ -2976,7 +3321,10 @@ status body, wired it into the router, and covered it with a test.";
         });
         assert_eq!(app.ui.borrow().plan_panel.plan_lines(), vec!["Plan 3/3"]);
         let text = draw_text(&app, 120, 40);
-        assert!(text.contains("Plan 3/3"), "collapsed plan strip in frame:\n{text}");
+        assert!(
+            text.contains("Plan 3/3"),
+            "collapsed plan strip in frame:\n{text}"
+        );
     }
 
     // Adapts tests/test_ui_snapshots.py::test_lane_tail_snapshot: the dim
@@ -3046,13 +3394,22 @@ status body, wired it into the router, and covered it with a test.";
         child_delta(&mut app, "s1", "I have the big picture from the README");
         let text = draw_text(&app, 140, 32);
         let labeled = "┆ researcher › I have the big picture from the README";
-        assert!(text.contains(labeled), "labeled delegate tail in frame:\n{text}");
+        assert!(
+            text.contains(labeled),
+            "labeled delegate tail in frame:\n{text}"
+        );
         // It renders under the working pulse, above the lanes panel strip.
         let tail_at = text.find(labeled).expect("tail present");
         let pulse_at = text.find("working").expect("working line present");
         let panel_at = text.find("Agent lanes").expect("panel auto-opened");
-        assert!(pulse_at < tail_at, "tail sits under the working line:\n{text}");
-        assert!(tail_at < panel_at, "tail sits in the transcript, above the panel:\n{text}");
+        assert!(
+            pulse_at < tail_at,
+            "tail sits under the working line:\n{text}"
+        );
+        assert!(
+            tail_at < panel_at,
+            "tail sits in the transcript, above the panel:\n{text}"
+        );
         // The bottom-panel tail keeps its unlabeled byte-identical shape.
         assert!(text.contains("┆ I have the big picture from the README"));
     }
@@ -3066,12 +3423,18 @@ status body, wired it into the router, and covered it with a test.";
         spawn_lane(&mut app, "s2", "coder");
         child_delta(&mut app, "s1", "scanning provider docs");
         let text = draw_text(&app, 140, 32);
-        assert!(text.contains("┆ researcher › scanning provider docs"), "{text}");
+        assert!(
+            text.contains("┆ researcher › scanning provider docs"),
+            "{text}"
+        );
         // The other lane streams — the main-chat tail follows it.
         child_delta(&mut app, "s2", "migrating the store");
         let text = draw_text(&app, 140, 32);
         assert!(text.contains("┆ coder › migrating the store"), "{text}");
-        assert!(!text.contains("┆ researcher ›"), "old streamer's label left:\n{text}");
+        assert!(
+            !text.contains("┆ researcher ›"),
+            "old streamer's label left:\n{text}"
+        );
     }
 
     // Python: test_main_chat_tail_clears_on_lane_completion_and_turn_end
@@ -3092,13 +3455,19 @@ status body, wired it into the router, and covered it with a test.";
             result: "docs scanned".into(),
             ..ev::AgentCompleted::default()
         })));
-        assert!(!draw_text(&app, 140, 32).contains('›'), "tail cleared on completion");
+        assert!(
+            !draw_text(&app, 140, 32).contains('›'),
+            "tail cleared on completion"
+        );
         // A second streamer, then turn end: the tail never survives the turn.
         spawn_lane(&mut app, "s2", "coder");
         child_delta(&mut app, "s2", "migrating the store");
         assert!(draw_text(&app, 140, 32).contains("┆ coder › migrating the store"));
         app.handle_wire(prompt_complete("done", 0, ""));
-        assert!(!draw_text(&app, 140, 32).contains('┆'), "tail cleared at turn end");
+        assert!(
+            !draw_text(&app, 140, 32).contains('┆'),
+            "tail cleared at turn end"
+        );
     }
 
     // Python: test_main_chat_tail_absent_when_lanes_panel_focused. Ratatui
@@ -3116,9 +3485,15 @@ status body, wired it into the router, and covered it with a test.";
         // Enter on the auto-opened panel focuses the lane: its transcript
         // fills the screen, so the main-chat tail must not render over it.
         app.on_key("enter");
-        assert!(app.ui.borrow().transcript.focused_lane().is_some(), "lane focused");
+        assert!(
+            app.ui.borrow().transcript.focused_lane().is_some(),
+            "lane focused"
+        );
         let text = draw_text(&app, 140, 32);
-        assert!(!text.contains("┆ researcher ›"), "no labeled tail while focused:\n{text}");
+        assert!(
+            !text.contains("┆ researcher ›"),
+            "no labeled tail while focused:\n{text}"
+        );
         // Esc returns to the parent; the buffered tail resumes immediately.
         app.on_key("escape");
         assert!(app.ui.borrow().transcript.focused_lane().is_none());

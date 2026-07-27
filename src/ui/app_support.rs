@@ -35,7 +35,7 @@ pub const APPROVAL_NOTICE: &str = "approval required · choose below the transcr
 pub const APPROVAL_NOTICE_DURATION: f64 = 6.0;
 
 /// Actions from the keymap table that become app-level global bindings.
-const GLOBAL_ACTIONS: [&str; 8] = [
+const GLOBAL_ACTIONS: [&str; 9] = [
     "cycle_mode",
     "cycle_permission",
     "cycle_tail",
@@ -44,6 +44,7 @@ const GLOBAL_ACTIONS: [&str; 8] = [
     "show_ledger",
     "show_needs_you",
     "open_rewind",
+    "plan_drilldown",
 ];
 
 /// Turn-end attention threshold (re-exported from `ui::notifications`, the
@@ -168,6 +169,27 @@ pub fn global_bindings() -> Vec<GlobalBinding> {
 }
 
 /// The `Needs you` transcript block for the pending decisions (§7).
+/// The question as the Needs-you row shows it: compact, never raw sprawl.
+///
+/// Governance parks classifier denials as `Allow <raw action>?` — for a
+/// heredoc write that raw action is the ENTIRE command (unreadable in a
+/// row). Exactly that shape is displayed as `Allow <verb-noun digest>?`;
+/// any other question (scripted demo, escalation review) is already prose
+/// and passes through verbatim. Display-only: the parked item, the wire
+/// payload, and the answer injection keep the full raw action.
+pub fn needs_you_display_question(item: &NeedsYouItem) -> String {
+    if !item.action.is_empty() && item.question == format!("Allow {}?", item.action) {
+        return format!(
+            "Allow {}?",
+            crate::model::formatting::command_digest(
+                &item.action,
+                crate::model::formatting::DIGEST_MAX_CHARS
+            )
+        );
+    }
+    item.question.clone()
+}
+
 pub fn needs_you_block(
     pending: &[NeedsYouItem],
     allocator: &mut BlockIdAllocator,
@@ -179,7 +201,7 @@ pub fn needs_you_block(
         .iter()
         .map(|item| NeedsYouEntry {
             decision_id: item.decision_id.clone(),
-            question: item.question.clone(),
+            question: needs_you_display_question(item),
             reason: item.reason.clone(),
             choices: item
                 .choices
@@ -335,7 +357,7 @@ pub fn os_clipboard_copy(text: &str) -> bool {
             if let Some(mut stdin) = child.stdin.take() {
                 stdin.write_all(text.as_bytes())?;
             } // drop closes the pipe
-            // Python `subprocess.run(..., timeout=5, check=True)`.
+              // Python `subprocess.run(..., timeout=5, check=True)`.
             let deadline = Instant::now() + Duration::from_secs(5);
             loop {
                 if let Some(status) = child.try_wait()? {
@@ -768,5 +790,70 @@ mod tests {
         assert_eq!(lines.len(), 2);
         let row: String = lines[1].iter().map(|s| s.text.as_str()).collect();
         assert!(row.contains("no proposals yet"));
+    }
+
+    // Python: tests/test_decision_flow_ux.py::test_needs_you_compact_rows_with_why_line
+    #[test]
+    fn test_needs_you_compact_rows_with_why_line() {
+        use crate::ui::transcript_render::render_block;
+
+        // Park through the REAL queue: its sanitizer collapses the
+        // multi-line action to one line (exactly what governance-parked
+        // items look like on both sides of the wire).
+        use crate::model::queues::{DeferOptions, NeedsYouQueue};
+
+        let heredoc = {
+            let body: Vec<String> = (1..=14).map(|n| format!("print({n})")).collect();
+            format!("cat > /tmp/diag/build2.py <<'PY'\n{}\nPY", body.join("\n"))
+        };
+        let reason = "outside configured project boundary without explicit authorization";
+        let queue = NeedsYouQueue::new();
+        let item = queue
+            .defer(
+                &format!("Allow {heredoc}?"),
+                reason,
+                DeferOptions {
+                    choices: vec!["Allow once".into(), "Allow always".into(), "Deny".into()],
+                    action: heredoc.clone(),
+                    ..DeferOptions::default()
+                },
+            )
+            .expect("parked");
+        // Display-only compaction: the Allow-shape question gets the digest
+        // (the collapsed action can no longer count its body lines — honest).
+        assert_eq!(
+            needs_you_display_question(&item),
+            "Allow write /tmp/diag/build2.py (heredoc)?"
+        );
+        // …while prose questions (escalations, demo) pass through verbatim.
+        let prose = NeedsYouItem {
+            question: "Review the run's denial pattern?".to_string(),
+            ..item.clone()
+        };
+        assert_eq!(
+            needs_you_display_question(&prose),
+            "Review the run's denial pattern?"
+        );
+
+        let mut allocator = BlockIdAllocator::new();
+        let block = needs_you_block(&[item], &mut allocator).expect("block");
+        let lines: Vec<String> = render_block(&TranscriptBlock::NeedsYou(block), 200)
+            .iter()
+            .map(|line| line.iter().map(|s| s.text.as_str()).collect())
+            .collect();
+        assert_eq!(lines[0], "· Needs you  1 deferred decision");
+        assert_eq!(
+            lines[1],
+            concat!(
+                "  1 Allow write /tmp/diag/build2.py (heredoc)?",
+                "  [Allow once]  [Allow always]  [Deny]"
+            )
+        );
+        // The WHY is its own dim line — the row never inlines the reason.
+        assert_eq!(lines[2], crate::ui::needs_you::decision_why_line(reason));
+        assert!(
+            !lines[1].contains("print(1)"),
+            "raw body never sprawls the row"
+        );
     }
 }

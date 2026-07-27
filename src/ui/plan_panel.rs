@@ -30,6 +30,22 @@ use crate::ui::segments::{line_plain, to_ratatui_line, Line};
 /// Max item rows before collapsing the rest into `⋮ +N more`.
 pub const PLAN_MAX_ROWS: usize = 5;
 
+/// Drilldown ladder for the visible-plan window: default → +2 rows → +3
+/// rows → back (ctrl+n while the panel is shown). The `todo` data model is
+/// FLAT today (`TodoItem` has content + status only, no children), so
+/// "deeper" honestly means MORE rows of the same list, not nested
+/// sub-items.
+pub const PLAN_DRILL_EXTRA: [usize; 3] = [0, 2, 3];
+
+/// The notice shown when the drill level changes (both apps verbatim).
+pub fn plan_drill_notice(extra: usize) -> String {
+    if extra == 0 {
+        "plan · default rows".to_string()
+    } else {
+        format!("plan · +{extra} rows")
+    }
+}
+
 /// Fixed column width of the panel in the bottom strip (design §1 mockup).
 pub const PLAN_PANEL_WIDTH: usize = 37;
 
@@ -153,6 +169,8 @@ pub struct PlanPanel {
     items: Vec<TodoItem>,
     /// Python `display` (CSS starts `display: none`).
     display: bool,
+    /// Index into [`PLAN_DRILL_EXTRA`] (ctrl+n cycles it).
+    drill: usize,
 }
 
 impl PlanPanel {
@@ -164,9 +182,27 @@ impl PlanPanel {
         &self.items
     }
 
+    /// Extra visible rows at the current drill level (0 at default).
+    pub fn drill_extra(&self) -> usize {
+        PLAN_DRILL_EXTRA[self.drill]
+    }
+
+    /// The current visible-row cap: the mockup 5 plus the drill extra.
+    pub fn max_rows(&self) -> usize {
+        PLAN_MAX_ROWS + self.drill_extra()
+    }
+
+    /// Advance the drill ladder (default → +2 → +3 → back); returns the
+    /// new extra-row count. The data is flat (see [`PLAN_DRILL_EXTRA`]),
+    /// so each step widens the window rather than descending a tree.
+    pub fn cycle_drill(&mut self) -> usize {
+        self.drill = (self.drill + 1) % PLAN_DRILL_EXTRA.len();
+        self.drill_extra()
+    }
+
     /// The exact plain-text lines currently displayed (test surface).
     pub fn plan_lines(&self) -> Vec<String> {
-        format_plan_lines(&self.items)
+        format_plan_lines_max(&self.items, self.max_rows())
             .iter()
             .map(|line| line_plain(line))
             .collect()
@@ -196,7 +232,7 @@ impl PlanPanel {
         &self,
         variables: Option<&HashMap<StyleToken, Color>>,
     ) -> Vec<ratatui::text::Line<'static>> {
-        format_plan_lines(&self.items)
+        format_plan_lines_max(&self.items, self.max_rows())
             .iter()
             .map(|line| to_ratatui_line(line, variables))
             .collect()
@@ -353,5 +389,49 @@ mod tests {
         // Demo-length content at the snapshot width: unchanged 37 (goldens hold).
         assert_eq!(plan_panel_width(&short_items, 120), PLAN_PANEL_WIDTH);
         assert_eq!(plan_panel_width(&[], 198), PLAN_PANEL_WIDTH);
+    }
+
+    // Python: tests/test_decision_flow_ux.py::test_plan_drilldown_cycles_rows
+    // The todo data model is FLAT (content + status only), so drilling
+    // honestly widens the row window: default → +2 → +3 → back.
+    #[test]
+    fn test_plan_drilldown_cycles_rows() {
+        let mut panel = PlanPanel::new();
+        let items: Vec<TodoItem> = (0..10)
+            .map(|i| TodoItem {
+                status: if i == 0 {
+                    TodoStatus::InProgress
+                } else {
+                    TodoStatus::Pending
+                },
+                ..TodoItem::new(format!("step {i}"))
+            })
+            .collect();
+        panel.update_plan(items.clone());
+        assert_eq!(PLAN_DRILL_EXTRA, [0, 2, 3]);
+        assert_eq!(panel.max_rows(), PLAN_MAX_ROWS);
+        assert_eq!(panel.plan_lines().last().unwrap(), "  ⋮ +5 more");
+        assert_eq!(panel.plan_lines().len(), 1 + 5 + 1); // header + rows + more
+
+        assert_eq!(panel.cycle_drill(), 2);
+        assert_eq!(panel.max_rows(), PLAN_MAX_ROWS + 2);
+        assert_eq!(panel.plan_lines().len(), 1 + 7 + 1);
+        assert_eq!(panel.plan_lines().last().unwrap(), "  ⋮ +3 more");
+
+        assert_eq!(panel.cycle_drill(), 3);
+        assert_eq!(panel.max_rows(), PLAN_MAX_ROWS + 3);
+        assert_eq!(panel.plan_lines().len(), 1 + 8 + 1);
+        assert_eq!(panel.plan_lines().last().unwrap(), "  ⋮ +2 more");
+
+        assert_eq!(panel.cycle_drill(), 0); // back to default
+        assert_eq!(panel.max_rows(), PLAN_MAX_ROWS);
+
+        // The notice strings both apps show, verbatim.
+        assert_eq!(plan_drill_notice(0), "plan · default rows");
+        assert_eq!(plan_drill_notice(2), "plan · +2 rows");
+        assert_eq!(plan_drill_notice(3), "plan · +3 rows");
+
+        // format_plan_lines_max honors the widened cap directly.
+        assert_eq!(format_plan_lines_max(&items, 8).len(), 1 + 8 + 1);
     }
 }

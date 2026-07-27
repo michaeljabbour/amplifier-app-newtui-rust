@@ -776,6 +776,7 @@ impl GovernanceHook {
                     highlight,
                     action: action.to_string(),
                     dependencies: dependencies.to_vec(),
+                    ..DeferOptions::default()
                 },
             );
         }

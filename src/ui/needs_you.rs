@@ -58,6 +58,14 @@ pub fn applying_decision_line(detail: &str) -> String {
     format!("Applying decision: {detail}")
 }
 
+/// The dim WHY line under a decision row: `    why · <reason>`.
+///
+/// The governance escalation reason gets its own line (deferred-decision
+/// UX) instead of being inlined into the question row.
+pub fn decision_why_line(reason: &str) -> String {
+    format!("    why · {reason}")
+}
+
 /// (bright bold prefix, dim tail) of the focused-lane banner (spec §8).
 pub fn focused_lane_banner_parts(name: &str, parent_session: &str) -> (String, String) {
     (
@@ -121,12 +129,6 @@ pub fn decision_text_segments(entry: &NeedsYouEntry, number: usize) -> Vec<Segme
     } else {
         segments.push(Segment::new(question));
     }
-    if !entry.reason.is_empty() {
-        segments.push(Segment {
-            style_token: StyleToken::Dim,
-            ..Segment::new(format!(" · {}", entry.reason))
-        });
-    }
     segments
 }
 
@@ -135,9 +137,6 @@ pub fn decision_text_segments(entry: &NeedsYouEntry, number: usize) -> Vec<Segme
 /// `_DecisionRow._update_wrap`'s arithmetic.
 pub fn decision_row_needed_width(entry: &NeedsYouEntry, number: usize) -> usize {
     let mut needed = cell_len(&decision_number_text(number)) + cell_len(&entry.question);
-    if !entry.reason.is_empty() {
-        needed += cell_len(&format!(" · {}", entry.reason));
-    }
     // each chip carries ``margin-left: 2``
     needed += entry
         .choices
@@ -157,6 +156,25 @@ pub fn decision_row_needed_width(entry: &NeedsYouEntry, number: usize) -> usize 
 /// simply reports `true` and callers pass real container widths.
 pub fn decision_row_wraps(entry: &NeedsYouEntry, number: usize, width: usize) -> bool {
     decision_row_needed_width(entry, number) > width
+}
+
+/// What one rendered needs-you line responds to when clicked (the Rust
+/// stand-in for Textual's per-row widget hit-testing).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum LineTarget {
+    /// Header / WHY line — not a click target.
+    None,
+    /// A decision row; `chips` are inline `(start_cell, end_cell,
+    /// chip_index)` spans (empty when the row wrapped its chips).
+    Row {
+        decision_id: String,
+        chips: Vec<(usize, usize, usize)>,
+    },
+    /// A wrapped chip on its own line.
+    Chip {
+        decision_id: String,
+        chip_index: usize,
+    },
 }
 
 /// The human acted on a deferred decision chip (was `NeedsYouList.DecisionTaken`).
@@ -212,12 +230,21 @@ impl NeedsYouList {
     pub fn rows(&self) -> Vec<(usize, &NeedsYouEntry)> {
         match &self.block {
             None => Vec::new(),
-            Some(block) => block.items.iter().enumerate().map(|(i, e)| (i + 1, e)).collect(),
+            Some(block) => block
+                .items
+                .iter()
+                .enumerate()
+                .map(|(i, e)| (i + 1, e))
+                .collect(),
         }
     }
 
     /// Programmatic chip activation (keyboard/number paths).
-    pub fn take_decision(&self, item_id: impl Into<String>, choice: impl Into<String>) -> DecisionTaken {
+    pub fn take_decision(
+        &self,
+        item_id: impl Into<String>,
+        choice: impl Into<String>,
+    ) -> DecisionTaken {
         DecisionTaken::new(item_id, choice)
     }
 
@@ -238,31 +265,102 @@ impl NeedsYouList {
     }
 
     /// Segment lines of the whole block at `width` (was `_remount_rows`):
-    /// header + one row per decision; a row that can't fit its chips inline
-    /// wraps them onto their own indented lines (`-wrapped` treatment) so
-    /// every chip stays visible and clickable.
+    /// header + one row per decision (its escalation reason as a dim WHY
+    /// line beneath); a row that can't fit its chips inline wraps them onto
+    /// their own indented lines (`-wrapped` treatment) so every chip stays
+    /// visible and clickable.
     pub fn render_lines(&self, width: usize) -> Vec<Vec<Segment>> {
+        self.lines_with_targets(width)
+            .into_iter()
+            .map(|(line, _)| line)
+            .collect()
+    }
+
+    /// [`Self::render_lines`] plus what each line responds to when clicked
+    /// — one function produces both so the hit map can never drift from
+    /// the paint (the Textual side gets this for free from per-row widgets).
+    pub fn lines_with_targets(&self, width: usize) -> Vec<(Vec<Segment>, LineTarget)> {
         let block = match &self.block {
             Some(block) if !block.items.is_empty() => block,
             _ => return Vec::new(),
         };
-        let mut lines = vec![header_segments(block.items.len())];
+        let mut lines = vec![(header_segments(block.items.len()), LineTarget::None)];
         for (number, entry) in block.items.iter().enumerate().map(|(i, e)| (i + 1, e)) {
             let mut line = decision_text_segments(entry, number);
             if decision_row_wraps(entry, number, width) {
-                lines.push(line);
-                for choice in &entry.choices {
-                    lines.push(vec![Segment::new("  "), chip_segment(choice)]);
+                lines.push((
+                    line,
+                    LineTarget::Row {
+                        decision_id: entry.decision_id.clone(),
+                        chips: Vec::new(),
+                    },
+                ));
+                for (chip_index, choice) in entry.choices.iter().enumerate() {
+                    lines.push((
+                        vec![Segment::new("  "), chip_segment(choice)],
+                        LineTarget::Chip {
+                            decision_id: entry.decision_id.clone(),
+                            chip_index,
+                        },
+                    ));
                 }
             } else {
-                for choice in &entry.choices {
+                let mut chips: Vec<(usize, usize, usize)> = Vec::new();
+                let mut cursor: usize = line.iter().map(|segment| cell_len(&segment.text)).sum();
+                for (chip_index, choice) in entry.choices.iter().enumerate() {
+                    cursor += 2; // the "  " margin
+                    let chip = chip_segment(choice);
+                    let chip_width = cell_len(&chip.text);
+                    chips.push((cursor, cursor + chip_width, chip_index));
+                    cursor += chip_width;
                     line.push(Segment::new("  "));
-                    line.push(chip_segment(choice));
+                    line.push(chip);
                 }
-                lines.push(line);
+                lines.push((
+                    line,
+                    LineTarget::Row {
+                        decision_id: entry.decision_id.clone(),
+                        chips,
+                    },
+                ));
+            }
+            if !entry.reason.is_empty() {
+                // The WHY is presentation only — not a click target (like
+                // the header; Python mounts it as a plain Static).
+                lines.push((
+                    vec![Segment {
+                        style_token: StyleToken::Dim,
+                        ..Segment::new(decision_why_line(&entry.reason))
+                    }],
+                    LineTarget::None,
+                ));
             }
         }
         lines
+    }
+
+    /// Map a click at `(row, col)` inside the rendered block to the
+    /// decision it resolves: a chip span (or a wrapped chip line) acts with
+    /// THAT chip's answer; anywhere else on a decision row acts on its
+    /// first choice (Python `_DecisionRow.on_click`); the header and WHY
+    /// lines are not click targets.
+    pub fn hit(&self, width: usize, row: usize, col: usize) -> Option<DecisionTaken> {
+        let targets = self.lines_with_targets(width);
+        match &targets.get(row)?.1 {
+            LineTarget::None => None,
+            LineTarget::Chip {
+                decision_id,
+                chip_index,
+            } => self.activate_chip(decision_id, *chip_index),
+            LineTarget::Row { decision_id, chips } => {
+                for (start, end, chip_index) in chips {
+                    if col >= *start && col < *end {
+                        return self.activate_chip(decision_id, *chip_index);
+                    }
+                }
+                self.activate_row(decision_id)
+            }
+        }
     }
 
     fn entry(&self, decision_id: &str) -> Option<&NeedsYouEntry> {
@@ -310,7 +408,10 @@ mod tests {
 
     #[test]
     fn chip_and_number_text() {
-        assert_eq!(chip_text(&block().items[0].choices[0]), "[yes · push to fork]");
+        assert_eq!(
+            chip_text(&block().items[0].choices[0]),
+            "[yes · push to fork]"
+        );
         assert_eq!(decision_number_text(1), "  1 ");
     }
 
@@ -395,7 +496,10 @@ mod tests {
         let chip_line = &lines[2];
         assert_eq!(plain(chip_line), "  [yes · push to fork]");
         // The chip stays whole → fully visible → clickable.
-        assert_eq!(chip_line[1].text.chars().count(), "[yes · push to fork]".chars().count());
+        assert_eq!(
+            chip_line[1].text.chars().count(),
+            "[yes · push to fork]".chars().count()
+        );
         assert_eq!(chip_line[1].style_token, StyleToken::Green);
         assert_eq!(chip_line[1].bg_token, Some(StyleToken::BgTab));
         assert_eq!(
@@ -452,6 +556,8 @@ mod tests {
 
     #[test]
     fn decision_text_highlight_and_reason_segments() {
+        // Deferred-decision UX: the reason moved OFF the question row onto
+        // its own dim WHY line (see needs_you_compact_rows_with_why_line).
         let entry = NeedsYouEntry {
             reason: "not authorized".into(),
             highlight: "mj/waypoint".into(),
@@ -469,7 +575,6 @@ mod tests {
                 ("Push to fork ", StyleToken::Fg),
                 ("mj/waypoint", StyleToken::Teal),
                 (" instead?", StyleToken::Fg),
-                (" · not authorized", StyleToken::Dim),
             ]
         );
         // Absent highlight: the whole question is one fg segment.

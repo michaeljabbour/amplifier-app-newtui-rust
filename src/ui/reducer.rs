@@ -48,6 +48,7 @@ use crate::model::blocks::{
     ToolLineStatus, TranscriptBlock, TurnRule, UserLine, WorkingStatus,
 };
 use crate::model::evidence::EvidenceLink;
+use crate::model::formatting::{command_digest, DIGEST_MAX_CHARS};
 use crate::model::lanes::{LaneRegistry, LaneStateName, LaneUpdate, RegisterOptions};
 use crate::model::turn::{OutcomeKind, OutcomeLedger, TurnOutcome, TurnTelemetry};
 use crate::ui::lane_reducer::{LaneReducer, LaneTailHost};
@@ -162,7 +163,9 @@ impl ApproxPart for Map<String, Value> {
         if self.is_empty() {
             return 0;
         }
-        serde_json::to_string(self).map(|s| s.chars().count()).unwrap_or(0)
+        serde_json::to_string(self)
+            .map(|s| s.chars().count())
+            .unwrap_or(0)
     }
 }
 
@@ -462,6 +465,23 @@ fn change_preview(tool: &str, tool_input: &Map<String, Value>) -> (Vec<String>, 
 
 /// `{('read','file'):4, ('ran','command'):6}` -> `Read 4 files · ran
 /// 6 commands`. First segment capitalized; ordered for natural reading.
+/// Expandable blocked-line body: the WHY plus the raw command verbatim.
+///
+/// The collapsed row carries only the verb-noun digest (a heredoc must
+/// never sprawl across it); this keeps every raw byte one click away.
+fn blocked_body(raw: &str, reason: &str) -> Vec<String> {
+    let mut lines: Vec<String> = Vec::new();
+    if !reason.is_empty() {
+        lines.push(format!("why · {reason}"));
+    }
+    lines.extend(
+        raw.lines()
+            .filter(|line| !line.trim().is_empty())
+            .map(str::to_string),
+    );
+    lines
+}
+
 fn digest_summary(counts: &[(VerbNoun, usize)]) -> String {
     let mut ordered: Vec<&(VerbNoun, usize)> = counts.iter().collect();
     // Python `sorted` is stable, so ties keep insertion order.
@@ -580,6 +600,34 @@ impl DelegateRow {
     }
 }
 
+/// Deferral detail carried by a `level == "decision"` notification.
+///
+/// All-empty when the wire predates the additive Notification fields (or
+/// for scripted/demo deferrals) — the host then derives the item through
+/// its adapter exactly as before.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct DeferralDetail {
+    pub question: String,
+    /// The governance escalation / classifier denial reason (the WHY).
+    pub reason: String,
+    pub choices: Vec<String>,
+    pub highlight: String,
+    /// The denied action this decision defers (raw command text).
+    pub action: String,
+}
+
+impl DeferralDetail {
+    pub fn from_notification(event: &ev::Notification) -> Self {
+        Self {
+            question: event.question.clone(),
+            reason: event.reason.clone(),
+            choices: event.choices.clone(),
+            highlight: event.highlight.clone(),
+            action: event.action.clone(),
+        }
+    }
+}
+
 /// The narrow surface the reducer drives (implemented by the app).
 pub trait ReducerHost {
     fn mode_id(&self) -> String;
@@ -593,7 +641,7 @@ pub trait ReducerHost {
     fn lanes_changed(&mut self);
     fn plan_changed(&mut self, items: &[TodoItem]);
     fn approval_opened(&mut self, prompt: &str, options: &[String]);
-    fn decision_deferred(&mut self, message: &str, decision_id: &str);
+    fn decision_deferred(&mut self, message: &str, decision_id: &str, detail: &DeferralDetail);
     fn stream_opened(&mut self, block_type: &str);
     fn stream_delta(&mut self, text: &str);
     fn stream_closed(&mut self);
@@ -743,9 +791,9 @@ impl<H: ReducerHost> ReducerHost for ReplayGate<H> {
         }
     }
 
-    fn decision_deferred(&mut self, message: &str, decision_id: &str) {
+    fn decision_deferred(&mut self, message: &str, decision_id: &str, detail: &DeferralDetail) {
         if !self.replay {
-            self.inner.decision_deferred(message, decision_id);
+            self.inner.decision_deferred(message, decision_id, detail);
         }
     }
 
@@ -845,6 +893,14 @@ struct Turn {
     active_step: Option<String>,
     calls: HashMap<String, CallInfo>,
     blocked: HashSet<String>,
+    /// `(raw action, rendered Blocked block)` newest-last — a following
+    /// deferral notification upgrades ITS line to the `needs your ok` form.
+    blocked_lines: Vec<(String, Blocked)>,
+    /// Deferral notifications whose ⊘ line has NOT rendered yet (the real
+    /// governance hook defers BEFORE it denies, so the decision
+    /// notification can precede the blocked line). `""` matches the next
+    /// blocked line.
+    deferred_actions: Vec<String>,
     /// Turn hit the trust boundary and deferred a decision to the queue.
     deferred: bool,
     cancelled: bool,
@@ -1063,7 +1119,11 @@ impl<H: ReducerHost> TranscriptReducer<H> {
         if turn.agent_total > 0 {
             // Pinned for the whole multi-agent turn (mockup sets the
             // coordinating title once and never decrements it).
-            let noun = if turn.agent_total == 1 { "agent" } else { "agents" };
+            let noun = if turn.agent_total == 1 {
+                "agent"
+            } else {
+                "agents"
+            };
             return format!("✳ coordinating {} {noun}", turn.agent_total);
         }
         if let Some(step) = turn.active_step.as_ref() {
@@ -1248,11 +1308,7 @@ impl<H: ReducerHost> TranscriptReducer<H> {
             ev::UIEvent::ToolError(e) => self.tool_error(e),
             ev::UIEvent::ProviderResponseUsage(e) => self.usage(e),
             ev::UIEvent::ProviderNotice(e) => {
-                let notice = rstrip_sep(&format!(
-                    "provider {} · {}",
-                    e.notice.as_str(),
-                    e.message
-                ));
+                let notice = rstrip_sep(&format!("provider {} · {}", e.notice.as_str(), e.message));
                 self.lane.host_mut().show_notice(&notice);
             }
             ev::UIEvent::ApprovalRequired(e) => {
@@ -1351,8 +1407,8 @@ impl<H: ReducerHost> TranscriptReducer<H> {
                 };
                 let status = get_str(&e.result, "status").to_lowercase();
                 let success_false = matches!(e.result.get("success"), Some(Value::Bool(false)));
-                let ok = !success_false
-                    && !["denied", "error", "failed"].contains(&status.as_str());
+                let ok =
+                    !success_false && !["denied", "error", "failed"].contains(&status.as_str());
                 if ok && self.turn.is_some() {
                     self.record_change(&record.lane.name, &tool, &tool_input);
                 }
@@ -1506,7 +1562,8 @@ impl<H: ReducerHost> TranscriptReducer<H> {
         detail.extend(preview);
         let remaining = CHANGE_DETAIL_LINES.saturating_sub(turn.change_detail.len());
         if remaining > 0 {
-            turn.change_detail.extend(detail.into_iter().take(remaining));
+            turn.change_detail
+                .extend(detail.into_iter().take(remaining));
         }
         let count = turn.change_files.len();
         let body = turn.change_detail.clone();
@@ -1771,7 +1828,11 @@ impl<H: ReducerHost> TranscriptReducer<H> {
             None => {
                 let outcome_text = outcome.outcome_label();
                 // `· interrupted`/`· plan ready` carry their own separator.
-                let joiner = if outcome_text.starts_with('·') { " " } else { " · " };
+                let joiner = if outcome_text.starts_with('·') {
+                    " "
+                } else {
+                    " · "
+                };
                 format!("{}{joiner}{outcome_text}", telemetry.label())
             }
         };
@@ -1962,8 +2023,7 @@ impl<H: ReducerHost> TranscriptReducer<H> {
                 .into(),
             );
             if let Some(turn) = self.turn.as_mut() {
-                turn.response_candidates
-                    .push((text.trim().to_string(), id));
+                turn.response_candidates.push((text.trim().to_string(), id));
             }
             return;
         };
@@ -1977,7 +2037,9 @@ impl<H: ReducerHost> TranscriptReducer<H> {
                     caps.get(1)
                         .and_then(|m| m.as_str().parse::<i64>().ok())
                         .unwrap_or(0),
-                    caps.get(2).map(|m| m.as_str().to_string()).unwrap_or_default(),
+                    caps.get(2)
+                        .map(|m| m.as_str().to_string())
+                        .unwrap_or_default(),
                 ),
                 None => (0, text.clone()),
             };
@@ -2202,13 +2264,13 @@ impl<H: ReducerHost> TranscriptReducer<H> {
         if status == "denied" {
             // A denial is load-bearing: it always gets its own durable ⊘
             // line (spec §3/§7), never folded into the digest.
-            let cmd = if command.is_empty() {
+            let raw = if command.is_empty() {
                 op_label(&tool, &tool_input)
             } else {
                 command
             };
             if let Some(turn) = self.turn.as_mut() {
-                turn.blocked.insert(cmd.clone());
+                turn.blocked.insert(raw.clone());
             }
             let reason = {
                 let value = event.result.get("reason");
@@ -2218,14 +2280,7 @@ impl<H: ReducerHost> TranscriptReducer<H> {
                 }
             };
             let continuation = get_str(&event.result, "continuation");
-            let id = self.lane.ids_mut().next_id();
-            self.append_content(
-                Blocked {
-                    continuation,
-                    ..Blocked::new(id, cmd, reason)
-                }
-                .into(),
-            );
+            self.append_blocked(&raw, &reason, &continuation);
             if let Some(turn) = self.turn.as_mut() {
                 Self::settle_activity(turn, &op_label(&tool, &tool_input));
             }
@@ -2253,7 +2308,9 @@ impl<H: ReducerHost> TranscriptReducer<H> {
     /// Create or update this burst's single in-place digest line.
     fn render_digest(&mut self) {
         let (summary, body, digest_id) = {
-            let Some(turn) = self.turn.as_ref() else { return };
+            let Some(turn) = self.turn.as_ref() else {
+                return;
+            };
             (
                 digest_summary(&turn.burst_counts),
                 turn.burst_detail.clone(),
@@ -2297,7 +2354,9 @@ impl<H: ReducerHost> TranscriptReducer<H> {
     /// at turn end — the completed digest stays durable in place; the next
     /// tool opens a fresh digest below the answer (Claude-Code grammar).
     fn flush_burst(&mut self) {
-        let Some(turn) = self.turn.as_mut() else { return };
+        let Some(turn) = self.turn.as_mut() else {
+            return;
+        };
         turn.digest_id = None;
         turn.burst_counts = Vec::new();
         turn.burst_detail = Vec::new();
@@ -2479,7 +2538,9 @@ impl<H: ReducerHost> TranscriptReducer<H> {
     }
 
     fn update_working(&mut self) {
-        let Some(turn) = self.turn.as_ref() else { return };
+        let Some(turn) = self.turn.as_ref() else {
+            return;
+        };
         if turn.working_id.is_none() {
             return;
         }
@@ -2495,7 +2556,9 @@ impl<H: ReducerHost> TranscriptReducer<H> {
     /// virtual-clock telemetry and only pulse the spinner.
     pub fn tick(&mut self, now: f64) {
         let spec_is_none = {
-            let Some(turn) = self.turn.as_mut() else { return };
+            let Some(turn) = self.turn.as_mut() else {
+                return;
+            };
             if turn.working_id.is_none() {
                 return;
             }
@@ -2530,7 +2593,9 @@ impl<H: ReducerHost> TranscriptReducer<H> {
     /// then the synthesized close-out (`ts` stays in the turn's own clock
     /// domain). No-op without a running turn.
     pub fn close_dangling_turn(&mut self) {
-        let Some(turn) = self.turn.as_mut() else { return };
+        let Some(turn) = self.turn.as_mut() else {
+            return;
+        };
         turn.cancelled = true;
         let (session_id, last_ts) = (turn.session_id.clone(), turn.last_ts);
         self.handle(&ev::UIEvent::PromptComplete(ev::PromptComplete {
@@ -2550,7 +2615,9 @@ impl<H: ReducerHost> TranscriptReducer<H> {
     /// events, matching the divert rule.
     fn execution_started(&mut self, event: &ev::ExecutionStart) {
         let changed = {
-            let Some(turn) = self.turn.as_mut() else { return };
+            let Some(turn) = self.turn.as_mut() else {
+                return;
+            };
             if turn.spec.is_some()
                 || turn.phase != TurnPhase::Submitted
                 || (!turn.session_id.is_empty()
@@ -2572,7 +2639,9 @@ impl<H: ReducerHost> TranscriptReducer<H> {
     /// `thinking` fallback for the rest of the turn.
     fn mark_model_traffic(&mut self) {
         {
-            let Some(turn) = self.turn.as_mut() else { return };
+            let Some(turn) = self.turn.as_mut() else {
+                return;
+            };
             if turn.spec.is_some() || turn.phase == TurnPhase::Streaming {
                 return;
             }
@@ -2591,7 +2660,9 @@ impl<H: ReducerHost> TranscriptReducer<H> {
         if session_id.is_empty() {
             return;
         }
-        let Some(record) = self.lane.lanes.get(session_id) else { return };
+        let Some(record) = self.lane.lanes.get(session_id) else {
+            return;
+        };
         if record.lane.state != LaneStateName::Booting {
             return;
         }
@@ -2614,7 +2685,9 @@ impl<H: ReducerHost> TranscriptReducer<H> {
     /// Update the working line's current-work note (real turns only).
     pub fn set_activity(&mut self, activity: &str) {
         {
-            let Some(turn) = self.turn.as_mut() else { return };
+            let Some(turn) = self.turn.as_mut() else {
+                return;
+            };
             if turn.spec.is_some() || turn.activity == activity {
                 return;
             }
@@ -2693,14 +2766,90 @@ impl<H: ReducerHost> TranscriptReducer<H> {
         } else {
             event.reason.clone()
         };
-        let id = self.lane.ids_mut().next_id();
-        self.append_content(
-            Blocked {
-                continuation: event.continuation.clone(),
-                ..Blocked::new(id, cmd, reason)
+        self.append_blocked(&cmd, &reason, &event.continuation);
+    }
+
+    /// Render one durable ⊘ line: compact digest on the row, the raw
+    /// command (plus the why) behind the ToolLine-style expand body.
+    ///
+    /// The body attaches only when the digest actually hides something —
+    /// short one-line denials keep their original single-line form. A
+    /// deferral notification that follows upgrades the line in place
+    /// ([`Self::mark_blocked_deferred`]); one that already arrived (the
+    /// real governance hook defers BEFORE it denies) makes the line born
+    /// deferred.
+    fn append_blocked(&mut self, raw: &str, reason: &str, continuation: &str) {
+        let digest = command_digest(raw, DIGEST_MAX_CHARS);
+        let mut deferred = false;
+        if let Some(turn) = self.turn.as_mut() {
+            if let Some(index) = turn
+                .deferred_actions
+                .iter()
+                .position(|action| action.is_empty() || action == raw)
+            {
+                turn.deferred_actions.remove(index);
+                deferred = true;
             }
-            .into(),
-        );
+        }
+        let id = self.lane.ids_mut().next_id();
+        let block = Blocked {
+            continuation: continuation.to_string(),
+            body: if deferred || digest != raw {
+                blocked_body(raw, reason)
+            } else {
+                Vec::new()
+            },
+            deferred,
+            ..Blocked::new(id, digest, reason)
+        };
+        self.append_content(block.clone().into());
+        if let Some(turn) = self.turn.as_mut() {
+            turn.blocked_lines.push((raw.to_string(), block));
+        }
+    }
+
+    /// Upgrade the deferral's ⊘ line to `needs your ok — ctrl+y`.
+    ///
+    /// Matched by the deferral's denied `action` (real runtime); a
+    /// deferral with no action key (scripted/demo notices) upgrades the
+    /// turn's newest blocked line. Returns `false` when no line matched —
+    /// the caller then parks the action so the line renders deferred the
+    /// moment it appears (defer-before-deny ordering).
+    fn mark_blocked_deferred(&mut self, action: &str) -> bool {
+        let updated = {
+            let Some(turn) = self.turn.as_mut() else {
+                return false;
+            };
+            if turn.blocked_lines.is_empty() {
+                return false;
+            }
+            let index = if action.is_empty() {
+                turn.blocked_lines.len() - 1
+            } else {
+                match turn
+                    .blocked_lines
+                    .iter()
+                    .rposition(|(raw, _)| raw == action)
+                {
+                    Some(index) => index,
+                    None => return false,
+                }
+            };
+            let (raw, block) = &mut turn.blocked_lines[index];
+            if block.deferred {
+                return true;
+            }
+            block.deferred = true;
+            if block.body.is_empty() {
+                // The deferred head hides the reason tail: make sure the
+                // expand body carries WHY + the raw command even when the
+                // digest didn't shorten anything.
+                block.body = blocked_body(raw, &block.reason);
+            }
+            block.clone()
+        };
+        self.lane.host_mut().replace_block(updated.into());
+        true
     }
 
     fn notification(&mut self, event: &ev::Notification) {
@@ -2717,9 +2866,19 @@ impl<H: ReducerHost> TranscriptReducer<H> {
                 // deferred-decision notice visible (spec §11).
                 turn.deferred = true;
             }
-            self.lane
-                .host_mut()
-                .decision_deferred(&event.message, &event.decision_id);
+            // The deferral's ⊘ line flips to `needs your ok — ctrl+y`; if
+            // it hasn't rendered yet (defer-before-deny ordering), park
+            // the action so the line is born deferred.
+            if !self.mark_blocked_deferred(&event.action) {
+                if let Some(turn) = self.turn.as_mut() {
+                    turn.deferred_actions.push(event.action.clone());
+                }
+            }
+            self.lane.host_mut().decision_deferred(
+                &event.message,
+                &event.decision_id,
+                &DeferralDetail::from_notification(event),
+            );
             self.lane.host_mut().show_notice(&event.message);
         } else if !event.message.is_empty() {
             self.lane.host_mut().show_notice(&event.message);
@@ -2762,7 +2921,11 @@ impl<H: ReducerHost> TranscriptReducer<H> {
                 } else {
                     "running".to_string()
                 },
-                state: if booting { LaneStateName::Booting } else { seed.state },
+                state: if booting {
+                    LaneStateName::Booting
+                } else {
+                    seed.state
+                },
                 // A done lane re-spawning here is a replayed turn reusing
                 // its sub-session ids (completions for unknown lanes are
                 // dropped, so no spawn/complete race reaches this path) —
@@ -3035,7 +3198,12 @@ mod tests {
             self.approvals.push(prompt.to_string());
         }
 
-        fn decision_deferred(&mut self, message: &str, decision_id: &str) {
+        fn decision_deferred(
+            &mut self,
+            message: &str,
+            decision_id: &str,
+            _detail: &DeferralDetail,
+        ) {
             self.deferred
                 .push((message.to_string(), decision_id.to_string()));
         }
@@ -3162,7 +3330,13 @@ mod tests {
         })
     }
 
-    fn agent_completed(agent: &str, sub: &str, ts: f64, success: bool, result: &str) -> ev::UIEvent {
+    fn agent_completed(
+        agent: &str,
+        sub: &str,
+        ts: f64,
+        success: bool,
+        result: &str,
+    ) -> ev::UIEvent {
         ev::UIEvent::AgentCompleted(ev::AgentCompleted {
             session_id: SID.to_string(),
             ts,
@@ -3251,19 +3425,31 @@ mod tests {
         );
         // _op_label / _live_op_label basename the target — even URLs/patterns.
         assert_eq!(
-            op_label("web_fetch", &obj(json!({"url": "https://example.com/some/page"}))),
+            op_label(
+                "web_fetch",
+                &obj(json!({"url": "https://example.com/some/page"}))
+            ),
             "fetched page"
         );
-        assert_eq!(op_label("grep", &obj(json!({"pattern": "a/b/c"}))), "searched c");
+        assert_eq!(
+            op_label("grep", &obj(json!({"pattern": "a/b/c"}))),
+            "searched c"
+        );
         assert_eq!(
             live_op_label("bash", &obj(json!({"command": "echo hi"}))),
             "running echo hi"
         );
         // _truncate: 52-char cap → 51 chars + ellipsis.
-        assert_eq!(truncate(&"x".repeat(60), OP_LABEL_MAX), format!("{}…", "x".repeat(51)));
+        assert_eq!(
+            truncate(&"x".repeat(60), OP_LABEL_MAX),
+            format!("{}…", "x".repeat(51))
+        );
         // _change_preview write_file cap: 2 header rows + 100 content rows
         // → 80 kept + '… 22 more lines'.
-        let content = (0..100).map(|i| format!("l{i}")).collect::<Vec<_>>().join("\n");
+        let content = (0..100)
+            .map(|i| format!("l{i}"))
+            .collect::<Vec<_>>()
+            .join("\n");
         let (paths, lines) = change_preview(
             "write_file",
             &obj(json!({"file_path": "/tmp/f.txt", "content": content})),
@@ -3309,7 +3495,13 @@ mod tests {
         let mut reducer = make_reducer("chat");
         start_fanout(&mut reducer);
         reducer.handle(&agent_spawned("researcher", "s1", 1.0));
-        reducer.handle(&agent_completed("researcher", "s1", 3.0, true, "3 findings"));
+        reducer.handle(&agent_completed(
+            "researcher",
+            "s1",
+            3.0,
+            true,
+            "3 findings",
+        ));
         assert!(!answers(reducer.host())
             .iter()
             .any(|a| answer_text(a).contains("researcher")));
@@ -3322,7 +3514,13 @@ mod tests {
         start_fanout(&mut reducer);
         reducer.handle(&agent_spawned("researcher", "s1", 1.0));
         reducer.handle(&agent_spawned("coder", "s2", 1.0));
-        reducer.handle(&agent_completed("researcher", "s1", 5.4, true, "3 findings"));
+        reducer.handle(&agent_completed(
+            "researcher",
+            "s1",
+            5.4,
+            true,
+            "3 findings",
+        ));
         let host = reducer.host();
         let block = summaries(host)[0];
         let done = &block.entries[0];
@@ -3504,7 +3702,13 @@ mod tests {
         start_fanout(&mut reducer);
         reducer.handle(&agent_spawned("researcher", "s1", 0.0));
         reducer.handle(&agent_spawned("coder", "s2", 0.0));
-        reducer.handle(&agent_completed("researcher", "s1", 2.6, true, "3 findings"));
+        reducer.handle(&agent_completed(
+            "researcher",
+            "s1",
+            2.6,
+            true,
+            "3 findings",
+        ));
         reducer.handle(&agent_completed("coder", "s2", 6.0, true, "2 files"));
         let block = summaries(reducer.host())[0];
         assert_eq!(block.duration_s, 6.0);
@@ -3850,7 +4054,10 @@ mod tests {
             })
             .collect();
         let statuses: Vec<ToolLineStatus> = tools.iter().map(|t| t.status).collect();
-        assert_eq!(statuses, vec![ToolLineStatus::Failed, ToolLineStatus::Failed]);
+        assert_eq!(
+            statuses,
+            vec![ToolLineStatus::Failed, ToolLineStatus::Failed]
+        );
         assert!(tools[1].summary.contains("no such file"));
         let texts = block_texts(&blocks);
         assert!(texts.last().expect("answer rows").contains("failed · boom"));
@@ -3953,7 +4160,11 @@ mod tests {
             .collect();
         assert_eq!(candidates, vec!["Checking the files.", "Done."]);
         assert!(answers(reducer.host()).iter().all(|a| !a.clickable));
-        let promoted_id = answers(reducer.host()).last().expect("candidate").id.clone();
+        let promoted_id = answers(reducer.host())
+            .last()
+            .expect("candidate")
+            .id
+            .clone();
 
         reducer.handle(&prompt_complete("root", "Done.", 4.0));
 
@@ -4105,13 +4316,15 @@ mod tests {
             json!({"type": "text", "text": "child internal narration"}),
             2.5,
         ));
-        reducer.handle(&ev::UIEvent::OrchestratorComplete(ev::OrchestratorComplete {
-            session_id: "child".to_string(),
-            parent_id: Some("root".to_string()),
-            status: ev::OrchestratorStatus::Cancelled,
-            ts: 2.6,
-            ..ev::OrchestratorComplete::default()
-        }));
+        reducer.handle(&ev::UIEvent::OrchestratorComplete(
+            ev::OrchestratorComplete {
+                session_id: "child".to_string(),
+                parent_id: Some("root".to_string()),
+                status: ev::OrchestratorStatus::Cancelled,
+                ts: 2.6,
+                ..ev::OrchestratorComplete::default()
+            },
+        ));
 
         assert!(reducer.host().stream_events.is_empty());
         assert!(!kinds(reducer.host()).contains(&"tool_line"));
@@ -4345,11 +4558,13 @@ mod tests {
     fn test_real_interrupted_recap_comes_from_orchestrator_cancelled_too() {
         let mut reducer = make_reducer("chat");
         reducer.handle(&prompt_submit("", "build the thing", 1.0));
-        reducer.handle(&ev::UIEvent::OrchestratorComplete(ev::OrchestratorComplete {
-            status: ev::OrchestratorStatus::Cancelled,
-            ts: 5.0,
-            ..ev::OrchestratorComplete::default()
-        }));
+        reducer.handle(&ev::UIEvent::OrchestratorComplete(
+            ev::OrchestratorComplete {
+                status: ev::OrchestratorStatus::Cancelled,
+                ts: 5.0,
+                ..ev::OrchestratorComplete::default()
+            },
+        ));
         reducer.handle(&prompt_complete("", "", 5.5));
         let host = reducer.host();
         let rule = last_rule(host);
@@ -4475,7 +4690,7 @@ mod tests {
         assert!(joined.contains("$ uv run pytest -q")); // in the tree
         assert!(activity_lines.last().expect("a branch").running);
         assert!(!rendered[0].contains("thinking")); // not inline on the pulse
-        // ...and the pulse rides at the BOTTOM, under the newest content.
+                                                    // ...and the pulse rides at the BOTTOM, under the newest content.
         assert_eq!(
             reducer.host().blocks.last().expect("a block").kind(),
             "working_status"
@@ -4567,14 +4782,26 @@ mod tests {
         assert_eq!(branches.len(), 3, "tree capped at 3 recent ops");
         let newest = branches.last().expect("a branch");
         assert!(newest.running, "in-flight op is the newest branch");
-        assert!(newest.text.contains("uv run pytest -q"), "was {:?}", newest.text);
+        assert!(
+            newest.text.contains("uv run pytest -q"),
+            "was {:?}",
+            newest.text
+        );
         assert!(
             branches[..2].iter().all(|b| !b.running),
             "settled ops are dim history"
         );
         // Newest-last order: the settled slots hold the most recent reads.
-        assert!(branches[0].text.contains("file3"), "was {:?}", branches[0].text);
-        assert!(branches[1].text.contains("file4"), "was {:?}", branches[1].text);
+        assert!(
+            branches[0].text.contains("file3"),
+            "was {:?}",
+            branches[0].text
+        );
+        assert!(
+            branches[1].text.contains("file4"),
+            "was {:?}",
+            branches[1].text
+        );
     }
 
     /// Pins Python `test_mixed_tool_burst_collapses_to_one_humanized_digest`.
@@ -4624,7 +4851,12 @@ mod tests {
         // every op is preserved in the (collapsed) expandable body
         assert_eq!(
             digest.body,
-            vec!["read a.py", "read b.py", "searched TODO", "$ uv run pytest -q"]
+            vec![
+                "read a.py",
+                "read b.py",
+                "searched TODO",
+                "$ uv run pytest -q"
+            ]
         );
         // live tree beneath the pulse is bounded to the most recent ops
         let working = reducer
@@ -4647,7 +4879,13 @@ mod tests {
     fn one_turn_events() -> Vec<ev::UIEvent> {
         vec![
             prompt_submit(SID, "fix the bug", 0.0),
-            tool_pre(SID, "c1", "bash", json!({"command": "uv run pytest -q"}), 1.0),
+            tool_pre(
+                SID,
+                "c1",
+                "bash",
+                json!({"command": "uv run pytest -q"}),
+                1.0,
+            ),
             tool_post(
                 SID,
                 "c1",
@@ -5189,7 +5427,10 @@ mod tests {
             json!({"type": "thinking", "text": "text-key reasoning"}),
             2.5,
         ));
-        assert_eq!(thinking_blocks(reducer.host())[0].text, "text-key reasoning");
+        assert_eq!(
+            thinking_blocks(reducer.host())[0].text,
+            "text-key reasoning"
+        );
     }
 
     /// Pins Python `test_withheld_thinking_keeps_the_block_with_empty_text`.
@@ -5265,7 +5506,8 @@ mod tests {
     /// Pins Python `test_strips_heading_and_inline_markdown`.
     #[test]
     fn test_strips_heading_and_inline_markdown() {
-        let raw = "## What Amplifier attractors do\n\n**Core concept.** An attractor is a workflow.";
+        let raw =
+            "## What Amplifier attractors do\n\n**Core concept.** An attractor is a workflow.";
         let out = lane_result_summary(raw, 52);
         assert!(out.starts_with("What Amplifier attractors do"));
         assert!(!out.contains("##") && !out.contains("**"));
@@ -5359,7 +5601,12 @@ mod tests {
             },
         ));
         assert_eq!(
-            reducer.lanes().get("child").expect("child lane").lane.tokens,
+            reducer
+                .lanes()
+                .get("child")
+                .expect("child lane")
+                .lane
+                .tokens,
             1000 // unchanged
         );
         assert_eq!(reducer.total_tokens, 1500);
@@ -5515,7 +5762,12 @@ mod tests {
 
         reducer.tick(105.0);
         assert_eq!(
-            reducer.lanes().get("child").expect("child lane").lane.elapsed,
+            reducer
+                .lanes()
+                .get("child")
+                .expect("child lane")
+                .lane
+                .elapsed,
             5.0
         );
         assert!(reducer.host().lanes_changed_calls > before);
@@ -5684,40 +5936,50 @@ mod tests {
         let mut reducer = make_reducer("auto");
         reducer.handle(&prompt_submit("s", "do it", 0.0));
 
-        let todo_call = |reducer: &mut TranscriptReducer<FakeHost>, cid: &str, statuses: &[&str]| {
-            let todos: Vec<Value> = statuses
-                .iter()
-                .enumerate()
-                .map(|(i, st)| {
-                    json!({
-                        "content": format!("step {i}"),
-                        "status": st,
-                        "activeForm": format!("doing {i}"),
+        let todo_call =
+            |reducer: &mut TranscriptReducer<FakeHost>, cid: &str, statuses: &[&str]| {
+                let todos: Vec<Value> = statuses
+                    .iter()
+                    .enumerate()
+                    .map(|(i, st)| {
+                        json!({
+                            "content": format!("step {i}"),
+                            "status": st,
+                            "activeForm": format!("doing {i}"),
+                        })
                     })
-                })
-                .collect();
-            let input = json!({"operation": "update", "todos": todos});
-            reducer.handle(&tool_pre("s", cid, "todo", input.clone(), 1.0));
-            reducer.handle(&tool_post(
-                "s",
-                cid,
-                "todo",
-                input,
-                json!({"status": "ok"}),
-                1.0,
-            ));
-        };
+                    .collect();
+                let input = json!({"operation": "update", "todos": todos});
+                reducer.handle(&tool_pre("s", cid, "todo", input.clone(), 1.0));
+                reducer.handle(&tool_post(
+                    "s",
+                    cid,
+                    "todo",
+                    input,
+                    json!({"status": "ok"}),
+                    1.0,
+                ));
+            };
 
         todo_call(&mut reducer, "t1", &["in_progress", "pending"]);
         todo_call(&mut reducer, "t2", &["completed", "in_progress"]);
         // a 'list' op carries no todos — must not fire plan_changed
-        reducer.handle(&tool_pre("s", "t3", "todo", json!({"operation": "list"}), 2.0));
+        reducer.handle(&tool_pre(
+            "s",
+            "t3",
+            "todo",
+            json!({"operation": "list"}),
+            2.0,
+        ));
 
         let host = reducer.host();
         assert_eq!(host.plan_changes.len(), 2); // one push per create/update call
         let last = host.plan_changes.last().expect("plan change");
         let statuses: Vec<TodoStatus> = last.iter().map(|i| i.status).collect();
-        assert_eq!(statuses, vec![TodoStatus::Completed, TodoStatus::InProgress]);
+        assert_eq!(
+            statuses,
+            vec![TodoStatus::Completed, TodoStatus::InProgress]
+        );
         let contents: Vec<&str> = last.iter().map(|i| i.content.as_str()).collect();
         assert_eq!(contents, vec!["step 0", "step 1"]);
         // never in the transcript, never in the activity digest
@@ -5929,5 +6191,165 @@ mod tests {
         let lane = reducer.lanes().get("child-a").expect("lane registered");
         assert_eq!(lane.lane.state, LaneStateName::Running);
         assert_eq!(lane.lane.activity, "scanning provider docs");
+    }
+
+    // -- deferred-decision UX (tests/test_decision_flow_ux.py 1:1) ----------
+
+    /// The user-reported raw sprawl shape: a 14-line heredoc write.
+    fn heredoc() -> String {
+        let body: Vec<String> = (1..=14).map(|n| format!("print({n})")).collect();
+        format!("cat > /tmp/diag/build2.py <<'PY'\n{}\nPY", body.join("\n"))
+    }
+
+    const DEFER_REASON: &str = "outside configured project boundary without explicit authorization";
+
+    fn blocked_blocks(reducer: &TranscriptReducer<FakeHost>) -> Vec<Blocked> {
+        reducer
+            .host()
+            .blocks
+            .iter()
+            .filter_map(|block| match block {
+                TranscriptBlock::Blocked(blocked) => Some(blocked.clone()),
+                _ => None,
+            })
+            .collect()
+    }
+
+    fn plain_lines(block: &TranscriptBlock) -> Vec<String> {
+        crate::ui::transcript_render::render_block(block, 200)
+            .iter()
+            .map(|line| line.iter().map(|seg| seg.text.as_str()).collect())
+            .collect()
+    }
+
+    /// Python: test_blocked_line_digest_and_expand_body_keeps_raw_command.
+    #[test]
+    fn test_blocked_line_digest_and_expand_body_keeps_raw_command() {
+        let raw = heredoc();
+        let mut reducer = make_reducer("auto");
+        reducer.handle(&prompt_submit(SID, "run diagnostics", 1.0));
+        // Real governance ordering: defer notification BEFORE the deny.
+        reducer.handle(&ev::UIEvent::Notification(ev::Notification {
+            session_id: SID.to_string(),
+            message: format!("decision deferred to queue · Allow {raw}?"),
+            level: "decision".to_string(),
+            source: "needs_you".to_string(),
+            decision_id: "decision-1".to_string(),
+            question: format!("Allow {raw}?"),
+            reason: DEFER_REASON.to_string(),
+            choices: vec!["Allow once".into(), "Allow always".into(), "Deny".into()],
+            action: raw.clone(),
+            ts: 2.0,
+            ..ev::Notification::default()
+        }));
+        reducer.handle(&ev::UIEvent::ApprovalDenied(ev::ApprovalDenied {
+            session_id: SID.to_string(),
+            prompt: format!("Allow {raw}?"),
+            command: raw.clone(),
+            reason: format!("Denied by trust policy: {DEFER_REASON}."),
+            continuation: "continuing without the write".to_string(),
+            ts: 3.0,
+            ..ev::ApprovalDenied::default()
+        }));
+        let blocked = blocked_blocks(&reducer);
+        assert_eq!(blocked.len(), 1);
+        let block = &blocked[0];
+        // The row carries the digest — never the raw heredoc sprawl.
+        assert_eq!(block.cmd, "write /tmp/diag/build2.py (heredoc, 14 lines)");
+        assert!(block.deferred);
+        // The raw command survives verbatim in the expand body, why first.
+        assert_eq!(
+            block.body[0],
+            format!("why · Denied by trust policy: {DEFER_REASON}.")
+        );
+        let raw_lines: Vec<&str> = raw.lines().filter(|l| !l.trim().is_empty()).collect();
+        assert_eq!(&block.body[1..], raw_lines);
+
+        let head = &plain_lines(&TranscriptBlock::Blocked(block.clone()))[0];
+        assert_eq!(
+            head,
+            concat!(
+                "  ⊘ blocked · write /tmp/diag/build2.py (heredoc, 14 lines)",
+                " · needs your ok — ctrl+y to review · click to expand"
+            )
+        );
+        assert!(
+            !head.contains("cat > /tmp/diag"),
+            "raw never sprawls the row"
+        );
+        let expanded = Blocked {
+            expanded: true,
+            ..block.clone()
+        };
+        let body_lines = plain_lines(&TranscriptBlock::Blocked(expanded));
+        assert!(body_lines.contains(&"      cat > /tmp/diag/build2.py <<'PY'".to_string()));
+        assert!(body_lines.contains(&"      print(14)".to_string()));
+        assert!(body_lines.contains(&"      PY".to_string()));
+    }
+
+    /// Python: test_blocked_line_upgrades_when_denial_renders_first.
+    #[test]
+    fn test_blocked_line_upgrades_when_denial_renders_first() {
+        let mut reducer = make_reducer("auto");
+        reducer.handle(&prompt_submit(SID, "push it", 1.0));
+        reducer.handle(&ev::UIEvent::ApprovalDenied(ev::ApprovalDenied {
+            session_id: SID.to_string(),
+            prompt: "git push --force origin main".to_string(),
+            reason: "outside user authorization".to_string(),
+            continuation: "finding safer path".to_string(),
+            ts: 2.0,
+            ..ev::ApprovalDenied::default()
+        }));
+        let before = blocked_blocks(&reducer)[0].clone();
+        assert!(!before.deferred);
+        assert_eq!(
+            plain_lines(&TranscriptBlock::Blocked(before.clone()))[0],
+            concat!(
+                "  ⊘ blocked · git push --force origin main",
+                " · outside user authorization · finding safer path"
+            )
+        );
+        reducer.handle(&ev::UIEvent::Notification(ev::Notification {
+            session_id: SID.to_string(),
+            message: "decision deferred to queue · run continues".to_string(),
+            level: "decision".to_string(),
+            source: "needs_you".to_string(),
+            ts: 3.0,
+            ..ev::Notification::default()
+        }));
+        let after = blocked_blocks(&reducer)[0].clone();
+        assert_eq!(after.id, before.id, "replaced in place");
+        assert!(after.deferred);
+        assert_eq!(
+            plain_lines(&TranscriptBlock::Blocked(after.clone()))[0],
+            concat!(
+                "  ⊘ blocked · git push --force origin main",
+                " · needs your ok — ctrl+y to review · click to expand"
+            )
+        );
+        // The reason moved into the expand body (the WHY line).
+        assert_eq!(after.body[0], "why · outside user authorization");
+        assert_eq!(after.body[1], "git push --force origin main");
+    }
+
+    /// Python: test_plain_denial_line_is_unchanged_and_not_expandable.
+    #[test]
+    fn test_plain_denial_line_is_unchanged_and_not_expandable() {
+        let mut reducer = make_reducer("auto");
+        reducer.handle(&prompt_submit(SID, "test it", 1.0));
+        reducer.handle(&ev::UIEvent::ApprovalDenied(ev::ApprovalDenied {
+            session_id: SID.to_string(),
+            prompt: "uv run pytest".to_string(),
+            reason: "denied by user".to_string(),
+            continuation: "continuing without test run".to_string(),
+            ts: 2.0,
+            ..ev::ApprovalDenied::default()
+        }));
+        let block = blocked_blocks(&reducer)[0].clone();
+        assert!(block.body.is_empty() && !block.deferred);
+        assert_eq!(
+            plain_lines(&TranscriptBlock::Blocked(block))[0],
+            "  ⊘ blocked · uv run pytest · denied by user · continuing without test run"
+        );
     }
 }

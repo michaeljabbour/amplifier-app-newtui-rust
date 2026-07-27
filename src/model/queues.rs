@@ -413,7 +413,9 @@ impl LaneSteeringQueue {
             let next_id = state.next_id;
             let queue = state.pending.entry(session_id.to_string()).or_default();
             if queue.len() >= MAX_QUEUE_ITEMS {
-                return Err(QueueError::Value("lane steering queue limit reached".into()));
+                return Err(QueueError::Value(
+                    "lane steering queue limit reached".into(),
+                ));
             }
             let message = QueuedMessage {
                 message_id: format!("lane-{next_id}"),
@@ -578,6 +580,13 @@ pub struct DeferOptions {
     pub highlight: String,
     pub action: String,
     pub dependencies: Vec<String>,
+    /// Force this decision id instead of minting `decision-N` locally.
+    ///
+    /// Wire-parked deferrals carry the BACKEND queue's id — answering by
+    /// that id is what lets the `decision` protocol op resolve the same
+    /// item kernel-side. Deferring an id already in the queue returns the
+    /// existing item unchanged (the deferral is already parked).
+    pub decision_id: String,
 }
 
 struct NeedsYouState {
@@ -735,6 +744,15 @@ impl NeedsYouQueue {
     ) -> Result<NeedsYouItem, QueueError> {
         let item = {
             let mut state = self.state.lock().unwrap();
+            if !options.decision_id.is_empty() {
+                if let Some(existing) = state
+                    .items
+                    .iter()
+                    .find(|item| item.decision_id == options.decision_id)
+                {
+                    return Ok(existing.clone()); // already parked (wire echo)
+                }
+            }
             let active = state
                 .items
                 .iter()
@@ -750,10 +768,26 @@ impl NeedsYouQueue {
             }
             let clean_question = clean_line(question, 4_096);
             if clean_question.is_empty() {
-                return Err(QueueError::Value("decision question cannot be empty".into()));
+                return Err(QueueError::Value(
+                    "decision question cannot be empty".into(),
+                ));
             }
+            let decision_id = if options.decision_id.is_empty() {
+                format!("decision-{}", state.next_id)
+            } else {
+                // A forced (backend) id must never collide with a later
+                // locally-minted one: advance the counter past it.
+                if let Some(numeric) = options
+                    .decision_id
+                    .strip_prefix("decision-")
+                    .and_then(|suffix| suffix.parse::<u64>().ok())
+                {
+                    state.next_id = state.next_id.max(numeric + 1);
+                }
+                options.decision_id.clone()
+            };
             let item = NeedsYouItem {
-                decision_id: format!("decision-{}", state.next_id),
+                decision_id,
                 question: clean_question,
                 reason: clean_line(reason, 4_096),
                 choices: options
@@ -930,10 +964,7 @@ mod tests {
         let err = SteeringQueue::new()
             .enqueue("   ", MessageKind::Steer)
             .expect_err("empty text rejected");
-        assert_eq!(
-            err,
-            QueueError::Value("queued text cannot be empty".into())
-        );
+        assert_eq!(err, QueueError::Value("queued text cannot be empty".into()));
     }
 
     // --- per-lane steering (issue #39) ----------------------------------------
@@ -988,7 +1019,10 @@ mod tests {
         queue.enqueue("lane-a", "first").unwrap();
         queue.enqueue("lane-a", "second").unwrap();
 
-        assert_eq!(queue.consume_next("lane-a").expect("first queued").text, "first");
+        assert_eq!(
+            queue.consume_next("lane-a").expect("first queued").text,
+            "first"
+        );
         assert_eq!(
             queue.consume_next("lane-a").expect("second queued").text,
             "second"
@@ -1026,11 +1060,15 @@ mod tests {
     fn test_empty_text_and_missing_session_raise() {
         let queue = LaneSteeringQueue::new();
         assert_eq!(
-            queue.enqueue("lane-a", "   ").expect_err("blank text rejected"),
+            queue
+                .enqueue("lane-a", "   ")
+                .expect_err("blank text rejected"),
             QueueError::Value("queued text cannot be empty".into())
         );
         assert_eq!(
-            queue.enqueue("", "has text").expect_err("missing session rejected"),
+            queue
+                .enqueue("", "has text")
+                .expect_err("missing session rejected"),
             QueueError::Value("lane steering needs a session id".into())
         );
     }
@@ -1111,6 +1149,47 @@ mod tests {
         assert_eq!(consumed[0].status, NeedsYouStatus::Consumed);
     }
 
+    /// Rust-only (protocol client): a wire-parked deferral carries the
+    /// BACKEND queue's decision id so the `decision` op answers the same
+    /// kernel item; a re-delivered id returns the parked item unchanged and
+    /// locally-minted ids can never collide with a forced backend id.
+    #[test]
+    fn test_defer_with_forced_backend_id() {
+        let queue = NeedsYouQueue::new();
+        let item = queue
+            .defer(
+                "Allow x?",
+                "why",
+                DeferOptions {
+                    decision_id: "decision-7".to_string(),
+                    ..DeferOptions::default()
+                },
+            )
+            .unwrap();
+        assert_eq!(item.decision_id, "decision-7");
+        // Wire echo of the same deferral: parked once, not duplicated.
+        let echo = queue
+            .defer(
+                "Allow x?",
+                "why",
+                DeferOptions {
+                    decision_id: "decision-7".to_string(),
+                    ..DeferOptions::default()
+                },
+            )
+            .unwrap();
+        assert_eq!(echo.decision_id, "decision-7");
+        assert_eq!(queue.pending_count(), 1);
+        // The local counter advanced past the forced id: no collision.
+        let local = queue
+            .defer("Allow y?", "", DeferOptions::default())
+            .unwrap();
+        assert_eq!(local.decision_id, "decision-9");
+        // Answering by the backend id resolves the parked item.
+        let answered = queue.answer("decision-7", "Allow once").unwrap();
+        assert_eq!(answered.status, NeedsYouStatus::Answered);
+    }
+
     #[test]
     fn test_needs_you_cannot_answer_twice() {
         let queue = NeedsYouQueue::new();
@@ -1147,10 +1226,7 @@ mod tests {
                 "unrequested push",
                 DeferOptions {
                     action: "git push origin main".to_string(),
-                    dependencies: vec![
-                        "git push origin main".to_string(),
-                        "push-step".to_string(),
-                    ],
+                    dependencies: vec!["git push origin main".to_string(), "push-step".to_string()],
                     ..DeferOptions::default()
                 },
             )

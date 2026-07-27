@@ -5,6 +5,7 @@ Python kernel. It owns the turn loop and speaks a bidirectional line protocol:
   submissions IN  (stdin, one JSON/line):  {"op":"submit","text":...}
                                            {"op":"steer","text":...}
                                            {"op":"approve","granted":bool}
+                                           {"op":"decision","decision_id":...,"answer":...}
                                            {"op":"interrupt"}
   events OUT      (stdout, one JSON/line):  the app's schema-v1 envelope —
      {"schema_version":1,"sequence":N,"timestamp":T,"type":"runtime.event",
@@ -83,6 +84,22 @@ _steers: list[str] = []
 stand-in for RealRuntime's SteeringQueue (kernel/serve.py routes the op
 into ``runtime.steering``)."""
 
+_decisions: dict[str, str] = {}
+"""Answered deferred decisions from the ``decision`` op — the mock's
+stand-in for ``runtime.needs_you.answer`` (kernel/serve.py's decision arm).
+The next turn's step boundary injects them, like the StepBoundaryBridge."""
+
+HEREDOC_COMMAND = "cat > /tmp/diag/build2.py <<'PY'\n" + "\n".join(
+    f"print({n})" for n in range(1, 15)
+) + "\nPY"
+"""The risky auto-mode write: a 14-line heredoc (the user-reported raw
+sprawl shape) — its digest is ``write /tmp/diag/build2.py (heredoc, 14
+lines)``."""
+
+DEFER_REASON = "outside configured project boundary without explicit authorization"
+"""The OfflineAutoClassifier's verbatim deny reason for an unauthorized
+out-of-project write (kernel/governance_hook.py)."""
+
 
 def apply_steers() -> list[str]:
     """Step boundary: apply queued mid-turn steers with the exact narration
@@ -106,6 +123,66 @@ def tool_call(index: int, tool: str, tool_input: dict, result: dict | None = Non
     time.sleep(DELAY)
     event("tool_post", tool_name=tool, tool_call_id=call_id,
           tool_input=tool_input, result=result or {"status": "ok"})
+
+
+def run_auto_turn(prompt: str) -> str:
+    """An auto-mode turn whose risky write is deferred to the needs-you
+    queue — the exact event shape the real kernel emits: governance defers
+    FIRST (the decision notification, with the additive question/reason/
+    choices/action detail kernel/runtime.py stamps), THEN denies (the
+    approval_denied record), and the turn continues to completion."""
+    event("prompt_submit", prompt=prompt, mode="auto")
+    time.sleep(DELAY)
+    question = f"Allow {HEREDOC_COMMAND}?"
+    event(
+        "notification",
+        message=f"decision deferred to queue · {question}",
+        level="decision",
+        source="needs_you",
+        decision_id="decision-1",
+        question=question,
+        reason=DEFER_REASON,
+        choices=["Allow once", "Allow always", "Deny"],
+        highlight="",
+        action=HEREDOC_COMMAND,
+    )
+    time.sleep(DELAY)
+    event(
+        "approval_denied",
+        prompt=question,
+        command=HEREDOC_COMMAND,
+        reason=f"Denied by trust policy: {DEFER_REASON}.",
+        continuation="continuing without the write",
+    )
+    time.sleep(DELAY)
+    response = "Diagnostics ran; the /tmp write is waiting in your decision queue."
+    event("stream_block_start", block_type="text")
+    event("stream_block_delta", text=response)
+    event("stream_block_end")
+    usage_event("ev-usage-auto", input_tokens=400, output_tokens=60)
+    event("prompt_complete", response=response, files_changed=0, diffstat="")
+    return response
+
+
+def run_followup_turn(prompt: str) -> str:
+    """The turn after a `decision` op: its first step boundary injects the
+    answered decisions, exactly as the StepBoundaryBridge consumes
+    ``needs_you.consume_answered()`` at the next provider:request."""
+    event("prompt_submit", prompt=prompt, mode="auto")
+    time.sleep(DELAY)
+    applied = [f"{decision_id}: {answer}" for decision_id, answer in _decisions.items()]
+    _decisions.clear()
+    response = (
+        "Applied your answered decisions: " + "; ".join(applied) + "."
+        if applied
+        else "No answered decisions to apply."
+    )
+    event("stream_block_start", block_type="text")
+    event("stream_block_delta", text=response)
+    event("stream_block_end")
+    usage_event("ev-usage-followup", input_tokens=200, output_tokens=30)
+    event("prompt_complete", response=response, files_changed=0, diffstat="")
+    return response
 
 
 def run_turn(prompt: str) -> str:
@@ -208,9 +285,22 @@ def main() -> None:
         if op is None:  # stdin closed → shut down
             break
         if op.get("op") == "submit":
-            response = run_turn(str(op.get("text", "")))
+            text = str(op.get("text", ""))
+            if "diagnostics" in text:
+                response = run_auto_turn(text)
+            elif "continue" in text:
+                response = run_followup_turn(text)
+            else:
+                response = run_turn(text)
             _emit({"schema_version": 1, "type": "turn.completed",
                    "session_id": "core-01", "response": response})
+        elif op.get("op") == "decision":
+            # kernel/serve.py's decision arm: answer the parked needs-you
+            # item; the next step boundary injects it.
+            decision_id = str(op.get("decision_id", ""))
+            answer = str(op.get("answer", ""))
+            if decision_id and answer:
+                _decisions[decision_id] = answer
         elif op.get("op") == "interrupt":
             event("notice", text="interrupted")
         # other ops ignored in the mock

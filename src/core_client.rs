@@ -71,7 +71,10 @@ impl CoreClientRuntime {
             let _ = tx.send(Msg::BackendExited);
         });
 
-        Ok(Self { stdin: Arc::new(Mutex::new(stdin)), child })
+        Ok(Self {
+            stdin: Arc::new(Mutex::new(stdin)),
+            child,
+        })
     }
 
     fn send(&self, op: Value) {
@@ -99,6 +102,9 @@ impl Runtime for CoreClientRuntime {
     }
     fn answer_approval(&mut self, ticket_id: &str, choice: &str) {
         self.send(protocol::approve(ticket_id, choice));
+    }
+    fn decide(&mut self, decision_id: &str, answer: &str) {
+        self.send(protocol::decide(decision_id, answer));
     }
     fn interrupt(&mut self) {
         self.send(protocol::interrupt());
@@ -133,8 +139,8 @@ mod tests {
         let _pricing = crate::kernel::cost::active_table_test_guard();
         let backend = format!("{}/backend/serve_mock.py", env!("CARGO_MANIFEST_DIR"));
         let (tx, rx) = channel::<Msg>();
-        let rt = CoreClientRuntime::spawn(&["python3".to_string(), backend], tx)
-            .expect("spawn backend");
+        let rt =
+            CoreClientRuntime::spawn(&["python3".to_string(), backend], tx).expect("spawn backend");
 
         let adapter = ClientRuntimeAdapter::new(Box::new(rt));
         let mut app = App::new(Box::new(adapter), true, None, None);
@@ -163,7 +169,10 @@ mod tests {
                 && boot_statuses.contains(&"installing package · tool-bash".to_string()),
             "boot.progress phases reached the splash (Python boot_progress text): {boot_statuses:?}"
         );
-        assert!(app.ui.borrow().splash.is_none(), "splash dissolves on identity");
+        assert!(
+            app.ui.borrow().splash.is_none(),
+            "splash dissolves on identity"
+        );
         assert_eq!(app.ui.borrow().bundle, "newtui");
 
         app.submit_prompt("Add a health check endpoint");
@@ -190,7 +199,10 @@ mod tests {
         }
 
         assert!(answered, "backend requested approval and UI answered it");
-        assert!(!app.ui.borrow().turn_active, "turn completed over the protocol");
+        assert!(
+            !app.ui.borrow().turn_active,
+            "turn completed over the protocol"
+        );
 
         // The two provider_response_usage events (1200/340/800/100 and
         // 900/120/0/0, claude-sonnet-4-5) price exactly through kernel::cost:
@@ -200,19 +212,31 @@ mod tests {
             Decimal::from_str("0.01374").unwrap(),
             "session cost priced from usage events"
         );
-        assert_eq!(app.reducer.total_tokens, 460, "output tokens from usage events");
+        assert_eq!(
+            app.reducer.total_tokens, 460,
+            "output tokens from usage events"
+        );
 
         let mut terminal = Terminal::new(TestBackend::new(100, 32)).unwrap();
         terminal.draw(|f| ui::draw(f, &app)).unwrap();
         let text = buffer_text(terminal.backend().buffer());
-        assert!(text.contains("Add a health check endpoint"), "user line:\n{text}");
+        assert!(
+            text.contains("Add a health check endpoint"),
+            "user line:\n{text}"
+        );
         assert!(
             text.contains("Read 3 files · ran 2 shell commands"),
             "tool digest from correlated tool_pre/tool_post:\n{text}"
         );
         assert!(text.contains("/health"), "durable answer:\n{text}");
-        assert!(text.contains("+18/−0"), "turn rule carries the diffstat:\n{text}");
-        assert!(text.contains("$0.01"), "footer cost from exact Decimal:\n{text}");
+        assert!(
+            text.contains("+18/−0"),
+            "turn rule carries the diffstat:\n{text}"
+        );
+        assert!(
+            text.contains("$0.01"),
+            "footer cost from exact Decimal:\n{text}"
+        );
     }
 
     /// Mid-turn steer over the process boundary (user report: "steer queued ·
@@ -228,8 +252,8 @@ mod tests {
         use crate::model::blocks::TranscriptBlock;
         let backend = format!("{}/backend/serve_mock.py", env!("CARGO_MANIFEST_DIR"));
         let (tx, rx) = channel::<Msg>();
-        let rt = CoreClientRuntime::spawn(&["python3".to_string(), backend], tx)
-            .expect("spawn backend");
+        let rt =
+            CoreClientRuntime::spawn(&["python3".to_string(), backend], tx).expect("spawn backend");
 
         let adapter = ClientRuntimeAdapter::new(Box::new(rt));
         let mut app = App::new(Box::new(adapter), true, None, None);
@@ -237,7 +261,9 @@ mod tests {
 
         // Boot to identity, then run a turn that parks on the approval.
         loop {
-            let msg = rx.recv_timeout(Duration::from_secs(5)).expect("boot record");
+            let msg = rx
+                .recv_timeout(Duration::from_secs(5))
+                .expect("boot record");
             let Msg::Rt(ev) = msg else { continue };
             let is_session = matches!(ev, protocol::WireEvent::SessionStarted { .. });
             app.handle_wire(ev);
@@ -247,7 +273,9 @@ mod tests {
         }
         app.submit_prompt("Add a health check endpoint");
         while app.ui.borrow().approval.is_none() {
-            let msg = rx.recv_timeout(Duration::from_secs(5)).expect("park on approval");
+            let msg = rx
+                .recv_timeout(Duration::from_secs(5))
+                .expect("park on approval");
             if let Msg::Rt(ev) = msg {
                 app.handle_wire(ev);
             }
@@ -282,7 +310,10 @@ mod tests {
                 }
             }
         }
-        assert!(!app.ui.borrow().turn_active, "turn completed over the protocol");
+        assert!(
+            !app.ui.borrow().turn_active,
+            "turn completed over the protocol"
+        );
 
         for block in app.ui.borrow().transcript.blocks() {
             if let TranscriptBlock::Narration(narration) = &block {
@@ -296,7 +327,10 @@ mod tests {
                 "the wire narration consumed the local copy — echo dropped"
             );
         }
-        assert!(saw_narration, "backend narrated the applied steer over the wire");
+        assert!(
+            saw_narration,
+            "backend narrated the applied steer over the wire"
+        );
         assert!(
             app.steering.pending_steers().is_empty(),
             "local queue emptied by the wire-driven consume (no discard at turn end)"
@@ -314,6 +348,116 @@ mod tests {
         assert!(
             text.contains("I also applied your steer"),
             "answer reflects the steer:\n{text}"
+        );
+    }
+
+    /// The additive `decision` op end-to-end (mirrors Python
+    /// tests/test_serve_offline.py::test_serve_decision_op_answers_deferred_decision):
+    /// an auto-mode turn defers a risky heredoc write (deny-and-continue —
+    /// NO broker ticket exists, so `approve` can never answer it), the
+    /// blocked line renders as digest + `needs your ok — ctrl+y`, the
+    /// ctrl+y listing shows the compact row + WHY line, pressing `1`
+    /// resolves the decision locally AND sends `{"op":"decision",…}` over
+    /// the wire, and the backend applies the answer at its next step
+    /// boundary (the follow-up turn reflects it).
+    #[test]
+    fn decision_op_answers_deferred_decision() {
+        use crate::model::blocks::TranscriptBlock;
+        let backend = format!("{}/backend/serve_mock.py", env!("CARGO_MANIFEST_DIR"));
+        let (tx, rx) = channel::<Msg>();
+        let rt =
+            CoreClientRuntime::spawn(&["python3".to_string(), backend], tx).expect("spawn backend");
+
+        let adapter = ClientRuntimeAdapter::new(Box::new(rt));
+        let mut app = App::new(Box::new(adapter), true, None, None);
+        app.boot();
+        loop {
+            let msg = rx
+                .recv_timeout(Duration::from_secs(5))
+                .expect("boot record");
+            let Msg::Rt(ev) = msg else { continue };
+            let is_session = matches!(ev, protocol::WireEvent::SessionStarted { .. });
+            app.handle_wire(ev);
+            if is_session {
+                break;
+            }
+        }
+
+        // Turn 1: the auto-mode deferral (deny-and-continue; turn completes).
+        app.submit_prompt("run diagnostics");
+        let mut saw_active = false;
+        while let Ok(msg) = rx.recv_timeout(Duration::from_secs(5)) {
+            if let Msg::Rt(ev) = msg {
+                app.handle_wire(ev);
+                if app.ui.borrow().turn_active {
+                    saw_active = true;
+                }
+                if saw_active && !app.ui.borrow().turn_active {
+                    break;
+                }
+            }
+        }
+        assert!(
+            !app.ui.borrow().turn_active,
+            "deferral never halts the turn"
+        );
+
+        // The wire detail parked the decision locally under the BACKEND id.
+        let pending = app.needs_you.pending();
+        assert_eq!(pending.len(), 1);
+        assert_eq!(pending[0].decision_id, "decision-1", "backend id preserved");
+        assert!(pending[0]
+            .reason
+            .contains("outside configured project boundary"));
+
+        // The ⊘ line is the digest + next step — never the raw heredoc.
+        let blocked = app
+            .ui
+            .borrow()
+            .transcript
+            .blocks()
+            .into_iter()
+            .find_map(|block| match block {
+                TranscriptBlock::Blocked(blocked) => Some(blocked),
+                _ => None,
+            })
+            .expect("blocked line rendered");
+        assert_eq!(blocked.cmd, "write /tmp/diag/build2.py (heredoc, 14 lines)");
+        assert!(blocked.deferred, "line points at the decision queue");
+        assert!(blocked.body.iter().any(|line| line == "print(14)"));
+
+        // ctrl+y listing + number key: resolves locally and sends the op.
+        app.on_key("ctrl+y");
+        app.on_key("1");
+        let answered = app
+            .needs_you
+            .items()
+            .into_iter()
+            .find(|item| item.decision_id == "decision-1")
+            .expect("item");
+        assert_eq!(answered.answer, "Allow once");
+
+        // Turn 2: the backend's next step boundary applied the answer it
+        // received over the wire.
+        app.submit_prompt("continue");
+        let mut response = String::new();
+        while let Ok(msg) = rx.recv_timeout(Duration::from_secs(5)) {
+            if let Msg::Rt(ev) = msg {
+                if let protocol::WireEvent::Event(crate::kernel::events::UIEvent::PromptComplete(
+                    complete,
+                )) = &ev
+                {
+                    response = complete.response.clone();
+                }
+                app.handle_wire(ev);
+                if !app.ui.borrow().turn_active && !response.is_empty() {
+                    break;
+                }
+            }
+        }
+        assert_eq!(
+            response, "Applied your answered decisions: decision-1: Allow once.",
+            "the decision op reached the backend and applied at the boundary"
         );
     }
 
@@ -367,9 +511,18 @@ amplifier-app-newtui as a sibling of this repo",
             Msg::Rt(ev) => app.handle_wire(ev),
             _ => panic!("expected wire event"),
         }
-        assert!(app.ui.borrow().splash.is_none(), "splash dissolves on identity");
-        assert!(!app.ui.borrow().bundle.is_empty(), "real bundle name landed");
-        assert!(!app.ui.borrow().model_name.is_empty(), "real model name landed");
+        assert!(
+            app.ui.borrow().splash.is_none(),
+            "splash dissolves on identity"
+        );
+        assert!(
+            !app.ui.borrow().bundle.is_empty(),
+            "real bundle name landed"
+        );
+        assert!(
+            !app.ui.borrow().model_name.is_empty(),
+            "real model name landed"
+        );
 
         app.submit_prompt("Reply with exactly the word: pong");
 
@@ -400,7 +553,10 @@ amplifier-app-newtui as a sibling of this repo",
         }
 
         // Real usage/cost tallies from provider_response_usage events.
-        assert!(app.reducer.total_tokens > 0, "output tokens tallied from live usage");
+        assert!(
+            app.reducer.total_tokens > 0,
+            "output tokens tallied from live usage"
+        );
         assert!(
             app.reducer.session_cost > Decimal::ZERO,
             "session cost priced from live usage (got {})",

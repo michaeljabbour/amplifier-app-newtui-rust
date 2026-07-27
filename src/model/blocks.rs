@@ -599,10 +599,22 @@ impl DelegateSummaryBlock {
 #[serde(deny_unknown_fields)]
 pub struct Blocked {
     pub id: String,
+    /// Compact verb-noun digest of the blocked action (a raw heredoc must
+    /// never sprawl across the row); the raw command lives in `body`.
     pub cmd: String,
     pub reason: String,
     #[serde(default)]
     pub continuation: String,
+    /// Expandable detail: the raw command (and the why line) verbatim.
+    #[serde(default)]
+    pub body: Vec<String>,
+    #[serde(default)]
+    pub expanded: bool,
+    /// The blocked action's decision is waiting in the needs-you queue —
+    /// the line then reads `needs your ok — ctrl+y to review` instead of
+    /// the deny reason tail.
+    #[serde(default)]
+    pub deferred: bool,
 }
 
 impl Blocked {
@@ -612,6 +624,9 @@ impl Blocked {
             cmd: cmd.into(),
             reason: reason.into(),
             continuation: String::new(),
+            body: Vec::new(),
+            expanded: false,
+            deferred: false,
         }
     }
 }
@@ -1166,7 +1181,9 @@ mod wire {
             serializer.serialize_str(&value.to_string())
         }
 
-        pub fn deserialize<'de, D: Deserializer<'de>>(deserializer: D) -> Result<Decimal, D::Error> {
+        pub fn deserialize<'de, D: Deserializer<'de>>(
+            deserializer: D,
+        ) -> Result<Decimal, D::Error> {
             let text = match DecimalWire::deserialize(deserializer)? {
                 DecimalWire::Text(text) => text,
                 DecimalWire::Number(number) => number.to_string(),

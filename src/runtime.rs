@@ -37,6 +37,10 @@ pub trait Runtime {
     /// Answer a parked approval by ticket id with a broker choice string
     /// (`"Allow once"` / `"Allow always"` / `"Deny"`).
     fn answer_approval(&mut self, _ticket_id: &str, _choice: &str) {}
+    /// Answer a DEFERRED needs-you decision by its kernel decision id (the
+    /// `decision` wire op). Default no-op — the demo runtime's decisions
+    /// live entirely in the app's local queue.
+    fn decide(&mut self, _decision_id: &str, _answer: &str) {}
     fn interrupt(&mut self) {}
 }
 

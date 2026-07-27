@@ -232,7 +232,7 @@ const IDLE: ContextSet = ContextSet::of(&[Context::Idle]);
 const IDLE_RUNNING: ContextSet = ContextSet::of(&[Context::Idle, Context::Running]);
 
 /// The one table (Python `KEYMAP`), in the exact source order.
-pub const KEYMAP: [Binding; 43] = [
+pub const KEYMAP: [Binding; 44] = [
     // Submission / steering / queueing (spec §5).
     b("submit", &["enter"], "enter", IDLE),
     b("steer", &["enter"], "enter", RUNNING),
@@ -253,6 +253,10 @@ pub const KEYMAP: [Binding; 43] = [
     b("show_ledger", &["ctrl+l"], "ctrl-l", NO_APPROVAL),
     b("show_needs_you", &["ctrl+y"], "ctrl-y", NO_APPROVAL),
     b("open_rewind", &["ctrl+r"], "ctrl-r", NO_APPROVAL),
+    // Plan-panel drilldown: while the ambient plan strip is visible,
+    // ctrl+n cycles its row window default → +2 → +3 → back (ctrl+n is
+    // claimed by neither the app tables nor Textual's TextArea defaults).
+    b("plan_drilldown", &["ctrl+n"], "ctrl-n", NO_APPROVAL),
     // In-panel navigation.
     b("palette_up", &["up"], "↑↓", PALETTE),
     b("palette_down", &["down"], "↑↓", PALETTE),

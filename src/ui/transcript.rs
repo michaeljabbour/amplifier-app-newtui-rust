@@ -128,7 +128,10 @@ pub enum TranscriptMsg {
     ThinkingToggled { block_id: String, expanded: bool },
     /// Enter on a focused evidence block (spec §10 `enter expand`) —
     /// deep-link the selected claim to the tool call that grounds it.
-    ExpandEvidenceClaim { block_id: String, link: EvidenceLink },
+    ExpandEvidenceClaim {
+        block_id: String,
+        link: EvidenceLink,
+    },
     /// Esc on a focused evidence block (spec §10 `esc close`).
     CloseEvidence { block_id: String },
     /// The transcript swapped to a subagent lane (or back: `lane_id=None`).
@@ -343,8 +346,7 @@ impl BlockWidget {
             return self.action_activate(now);
         }
         for binding in evidence_bindings() {
-            if binding.keys.contains(&key) && self.check_action(binding.action)
-            {
+            if binding.keys.contains(&key) && self.check_action(binding.action) {
                 return match binding.action {
                     "evidence_prev" => {
                         self.action_evidence_prev(now);
@@ -405,8 +407,8 @@ impl BlockWidget {
         if block.links.is_empty() {
             return;
         }
-        let selected = (block.selected as isize + delta)
-            .clamp(0, block.links.len() as isize - 1) as usize;
+        let selected =
+            (block.selected as isize + delta).clamp(0, block.links.len() as isize - 1) as usize;
         if selected != block.selected {
             let mut updated = block.clone();
             updated.selected = selected;
@@ -427,6 +429,21 @@ impl BlockWidget {
                     expanded: toggled.expanded,
                 };
                 self.block = TranscriptBlock::ToolLine(toggled);
+                self.repaint_current(now);
+                Some(msg)
+            }
+            // Blocked lines expand exactly like tool lines: the digest
+            // stays on the row, the raw command lives behind the click.
+            TranscriptBlock::Blocked(blocked) if !blocked.body.is_empty() => {
+                let toggled = crate::model::blocks::Blocked {
+                    expanded: !blocked.expanded,
+                    ..blocked
+                };
+                let msg = TranscriptMsg::ToolLineToggled {
+                    block_id: toggled.id.clone(),
+                    expanded: toggled.expanded,
+                };
+                self.block = TranscriptBlock::Blocked(toggled);
                 self.repaint_current(now);
                 Some(msg)
             }
@@ -536,9 +553,7 @@ impl TranscriptWidget {
     pub fn block(&self) -> TranscriptBlock {
         match self {
             TranscriptWidget::Block(widget) => widget.block().clone(),
-            TranscriptWidget::NeedsYou(widget) => {
-                TranscriptBlock::NeedsYou(widget.block().clone())
-            }
+            TranscriptWidget::NeedsYou(widget) => TranscriptBlock::NeedsYou(widget.block().clone()),
         }
     }
 
@@ -1007,9 +1022,7 @@ impl TranscriptView {
                 if self.focused_lane.is_some() && self.main_stash.is_some() {
                     self.main_stash
                         .as_ref()
-                        .and_then(|stash| {
-                            stash.iter().find(|stashed| stashed.id() == block.id())
-                        })
+                        .and_then(|stash| stash.iter().find(|stashed| stashed.id() == block.id()))
                         .cloned()
                 } else {
                     self.blocks.get(block.id()).cloned()
@@ -1312,8 +1325,8 @@ impl TranscriptView {
         if block.links.is_empty() {
             return;
         }
-        let selected = (block.selected as isize + delta)
-            .clamp(0, block.links.len() as isize - 1) as usize;
+        let selected =
+            (block.selected as isize + delta).clamp(0, block.links.len() as isize - 1) as usize;
         if selected != block.selected {
             let mut updated = block;
             updated.selected = selected;
@@ -1590,11 +1603,8 @@ mod tests {
     #[test]
     fn test_append_replace_remove_keyed_by_block_id() {
         let mut view = TranscriptView::new();
-        view.append(
-            TranscriptBlock::UserLine(UserLine::new("b1", "hello")),
-            0.0,
-        )
-        .unwrap();
+        view.append(TranscriptBlock::UserLine(UserLine::new("b1", "hello")), 0.0)
+            .unwrap();
         view.append(
             TranscriptBlock::Narration(Narration::new("b2", "working on it")),
             0.0,
@@ -1613,7 +1623,10 @@ mod tests {
         view.remove_block("b1").unwrap();
         assert_eq!(view.block_ids(), ["b2"]);
         assert_eq!(
-            view.replace(TranscriptBlock::Narration(Narration::new("b1", "gone")), 0.0),
+            view.replace(
+                TranscriptBlock::Narration(Narration::new("b1", "gone")),
+                0.0
+            ),
             Err("unknown block id: 'b1'".to_string())
         );
         assert_eq!(
@@ -1814,11 +1827,7 @@ mod tests {
     fn test_turn_rule_click_posts_open_rewind_with_checkpoint_id() {
         let mut view = TranscriptView::new();
         view.append(
-            TranscriptBlock::TurnRule(TurnRule::new(
-                "b4",
-                "t7",
-                "12s · 3.1k tok · $0.08 · answer",
-            )),
+            TranscriptBlock::TurnRule(TurnRule::new("b4", "t7", "12s · 3.1k tok · $0.08 · answer")),
             0.0,
         )
         .unwrap();
@@ -1907,10 +1916,7 @@ mod tests {
         assert_eq!(view.block_ids(), ["b2", "b3"]);
         assert_eq!(narration_text(&view, "b2"), "agents finishing up");
         assert_eq!(narration_text(&view, "b3"), "final answer landed");
-        assert_eq!(
-            msg,
-            Some(TranscriptMsg::LaneFocusChanged { lane_id: None })
-        );
+        assert_eq!(msg, Some(TranscriptMsg::LaneFocusChanged { lane_id: None }));
     }
 
     /// Adapted from the Python pilot test: the scroll geometry
@@ -2092,7 +2098,11 @@ mod tests {
         let text = |line: &[Segment]| -> String {
             line.iter().map(|segment| segment.text.as_str()).collect()
         };
-        assert_eq!(text(&before[0]), text(&after[0]), "motion never mutates text");
+        assert_eq!(
+            text(&before[0]),
+            text(&after[0]),
+            "motion never mutates text"
+        );
 
         // Removing the block (turn end) stops the motion with the widget —
         // and a transcript without a working line is a no-op advance.

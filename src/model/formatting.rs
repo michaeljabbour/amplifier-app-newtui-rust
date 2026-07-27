@@ -55,6 +55,107 @@ pub fn format_tokens_compact(tokens: u64) -> String {
     format!("{:.1}m", tokens as f64 / 1_000_000.0)
 }
 
+/// Hard cap for [`command_digest`] output. Chosen so the full blocked line
+/// (`  ⊘ blocked · <digest> · needs your ok — ctrl+y to review`) stays
+/// inside the transcript's 100-cell reading measure.
+pub const DIGEST_MAX_CHARS: usize = 48;
+
+const QUOTES: &[char] = &['\'', '"'];
+
+/// `text` unchanged when it fits, else hard-cut with a `…`.
+///
+/// Character-counted (not cells) to match Python `len` exactly.
+fn truncate_chars(text: &str, width: usize) -> String {
+    let chars: Vec<char> = text.chars().collect();
+    if chars.len() <= width {
+        text.to_string()
+    } else {
+        let mut cut: String = chars[..width.saturating_sub(1)].iter().collect();
+        cut.push('…');
+        cut
+    }
+}
+
+/// The path a `>` / `>>` redirection writes, or `""`.
+///
+/// Whitespace-token based on purpose (matches the reducer's shell-command
+/// handling): both the spaced form (`> path`) and the attached form
+/// (`>path` / `>>path`) are recognized; `2>` etc. are not writes we can
+/// name a target for and fall through.
+fn redirect_target(tokens: &[&str]) -> String {
+    for (index, token) in tokens.iter().enumerate() {
+        if *token == ">" || *token == ">>" {
+            if let Some(next) = tokens.get(index + 1) {
+                return next.trim_matches(QUOTES).to_string();
+            }
+        } else if let Some(rest) = token.strip_prefix(">>") {
+            if !rest.is_empty() {
+                return rest.trim_matches(QUOTES).to_string();
+            }
+        } else if let Some(rest) = token.strip_prefix('>') {
+            if !rest.is_empty() && !rest.starts_with('>') {
+                return rest.trim_matches(QUOTES).to_string();
+            }
+        }
+    }
+    String::new()
+}
+
+/// Verb-noun digest of a (possibly multi-line) shell command — the port of
+/// Python `command_digest` (deferred-decision UX). Deterministic and
+/// dependency-free so the Python and Rust apps render byte-identical
+/// digests:
+///
+/// - heredoc (`<<TAG` on the first line): `write <redirect target>
+///   (heredoc, N lines)` — N is the body line count between the marker
+///   line and the closing tag; without a redirect target the command's
+///   first word stands in for `write <target>`.
+/// - other multi-line commands: first line + ` (+N lines)`.
+/// - single line with a `>` / `>>` redirect: `write <target>`.
+/// - anything else: the whitespace-collapsed first line.
+///
+/// Every shape is hard-truncated at `width` characters.
+pub fn command_digest(command: &str, width: usize) -> String {
+    let lines: Vec<&str> = command
+        .lines()
+        .filter(|line| !line.trim().is_empty())
+        .collect();
+    if lines.is_empty() {
+        return "(command)".to_string();
+    }
+    let first = lines[0].split_whitespace().collect::<Vec<_>>().join(" ");
+    let tokens: Vec<&str> = first.split_whitespace().collect();
+    if first.contains("<<") {
+        let target = redirect_target(&tokens);
+        let head = if target.is_empty() {
+            tokens.first().copied().unwrap_or("(command)").to_string()
+        } else {
+            format!("write {target}")
+        };
+        if lines.len() > 1 {
+            let body_lines = lines.len().saturating_sub(2);
+            let plural = if body_lines == 1 { "" } else { "s" };
+            return truncate_chars(
+                &format!("{head} (heredoc, {body_lines} line{plural})"),
+                width,
+            );
+        }
+        // Whitespace-collapsed heredoc (queue-sanitized actions lose their
+        // newlines): the body length is unknowable — say so honestly.
+        return truncate_chars(&format!("{head} (heredoc)"), width);
+    }
+    if lines.len() > 1 {
+        let suffix = format!(" (+{} lines)", lines.len() - 1);
+        let head = truncate_chars(&first, width.saturating_sub(suffix.chars().count()).max(1));
+        return truncate_chars(&format!("{head}{suffix}"), width);
+    }
+    let target = redirect_target(&tokens);
+    if !target.is_empty() {
+        return truncate_chars(&format!("write {target}"), width);
+    }
+    truncate_chars(&first, width)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -97,6 +198,62 @@ mod tests {
         assert_eq!(format_tokens_compact(999_500), "1000k"); // banker's: ties to even
         assert_eq!(format_tokens_compact(1_000_000), "1.0m");
         assert_eq!(format_tokens_compact(1_049_999), "1.0m");
+    }
+
+    /// Pins Python tests/test_decision_flow_ux.py::test_command_digest_shapes
+    /// — the shared verb-noun summarization must be byte-identical across
+    /// the two apps (deferred-decision UX).
+    #[test]
+    fn test_command_digest_shapes() {
+        let heredoc = {
+            let body: Vec<String> = (1..=14).map(|n| format!("print({n})")).collect();
+            format!("cat > /tmp/diag/build2.py <<'PY'\n{}\nPY", body.join("\n"))
+        };
+        // The task's canonical example, verbatim.
+        assert_eq!(
+            command_digest(&heredoc, DIGEST_MAX_CHARS),
+            "write /tmp/diag/build2.py (heredoc, 14 lines)"
+        );
+        // Heredoc without a redirect target: the head word stands in.
+        assert_eq!(
+            command_digest("python3 <<'EOF'\nx\nEOF", DIGEST_MAX_CHARS),
+            "python3 (heredoc, 1 line)"
+        );
+        // Whitespace-collapsed heredoc (queue-sanitized actions lose their
+        // newlines): the body length is unknowable — say so honestly.
+        assert_eq!(
+            command_digest("cat > /tmp/x.py <<'PY' print(1) PY", DIGEST_MAX_CHARS),
+            "write /tmp/x.py (heredoc)"
+        );
+        // Plain multi-line: first line + a (+N lines) tail.
+        assert_eq!(
+            command_digest("echo one\necho two\necho three", DIGEST_MAX_CHARS),
+            "echo one (+2 lines)"
+        );
+        // Single-line redirect is a write of its target.
+        assert_eq!(
+            command_digest("echo hi > /etc/motd", DIGEST_MAX_CHARS),
+            "write /etc/motd"
+        );
+        assert_eq!(
+            command_digest("echo hi >>/var/log/x.log", DIGEST_MAX_CHARS),
+            "write /var/log/x.log"
+        );
+        // Short commands pass through unchanged (existing ⊘ pins hold).
+        assert_eq!(
+            command_digest("git push --force origin main", DIGEST_MAX_CHARS),
+            "git push --force origin main"
+        );
+        assert_eq!(
+            command_digest("uv run pytest", DIGEST_MAX_CHARS),
+            "uv run pytest"
+        );
+        // Hard cap at the digest measure.
+        let long = "x".repeat(200);
+        let digest = command_digest(&long, DIGEST_MAX_CHARS);
+        assert_eq!(digest.chars().count(), DIGEST_MAX_CHARS);
+        assert!(digest.ends_with('…'));
+        assert_eq!(command_digest("", DIGEST_MAX_CHARS), "(command)");
     }
 
     /// Pins `test_surfaces_diverge_on_the_same_count`.

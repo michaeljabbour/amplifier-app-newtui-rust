@@ -4,6 +4,10 @@
 use crate::protocol::WireEvent;
 use crossterm::event::Event as CEvent;
 
+// Transient queue items consumed one at a time — never stored in bulk, so
+// the size gap the additive Notification deferral fields opened between
+// variants costs nothing worth an indirection.
+#[allow(clippy::large_enum_variant)]
 pub enum Msg {
     Term(CEvent),
     Rt(WireEvent),

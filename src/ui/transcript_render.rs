@@ -149,7 +149,10 @@ fn render_tool_line(block: &ToolLine, _width: usize) -> Vec<Line> {
     } else {
         StyleToken::Dim
     };
-    let mut head: Vec<Segment> = vec![seg("  ● ", summary_token), seg(&block.summary, summary_token)];
+    let mut head: Vec<Segment> = vec![
+        seg("  ● ", summary_token),
+        seg(&block.summary, summary_token),
+    ];
     // The mockup never mutates the head on toggle: the hint stays visible
     // while the body is expanded.
     if !block.body.is_empty() {
@@ -195,7 +198,10 @@ fn render_live_command(block: &LiveCommand, _width: usize) -> Vec<Line> {
 }
 
 fn render_plan(block: &PlanBlock, _width: usize) -> Vec<Line> {
-    let mut header: Vec<Segment> = vec![seg("· ", StyleToken::Orange), seg(&block.title, StyleToken::Fg)];
+    let mut header: Vec<Segment> = vec![
+        seg("· ", StyleToken::Orange),
+        seg(&block.title, StyleToken::Fg),
+    ];
     if block.read_only {
         header.push(seg(" (read-only)", StyleToken::Dim));
     }
@@ -227,18 +233,41 @@ fn render_plan(block: &PlanBlock, _width: usize) -> Vec<Line> {
     lines
 }
 
+/// Tail of a deferred blocked line: the WHY lives in the needs-you entry
+/// (ctrl+y), the raw command behind the click-to-expand body.
+pub const BLOCKED_DEFERRED_HINT: &str = " · needs your ok — ctrl+y to review";
+
 fn render_blocked(block: &Blocked, _width: usize) -> Vec<Line> {
     let mut line: Vec<Segment> = vec![
         seg("  ⊘ blocked · ", StyleToken::Red),
         seg(&block.cmd, StyleToken::Red),
     ];
-    if !block.reason.is_empty() {
-        line.push(seg(format!(" · {}", block.reason), StyleToken::Dim));
+    if block.deferred {
+        // Deferred decision: digest + next step only — reason and raw
+        // command are one click (expand) or one ctrl+y away.
+        line.push(seg(BLOCKED_DEFERRED_HINT, StyleToken::Dim));
+    } else {
+        if !block.reason.is_empty() {
+            line.push(seg(format!(" · {}", block.reason), StyleToken::Dim));
+        }
+        if !block.continuation.is_empty() {
+            line.push(seg(format!(" · {}", block.continuation), StyleToken::Dim));
+        }
     }
-    if !block.continuation.is_empty() {
-        line.push(seg(format!(" · {}", block.continuation), StyleToken::Dim));
+    if !block.body.is_empty() {
+        // Same affordance as ToolLine: the hint stays visible while expanded.
+        line.push(seg(TOOL_EXPAND_HINT, StyleToken::Dimmer));
     }
-    vec![line]
+    let mut lines = vec![line];
+    if block.expanded {
+        lines.extend(
+            block
+                .body
+                .iter()
+                .map(|body_line| vec![seg(format!("      {body_line}"), StyleToken::Dimmer)]),
+        );
+    }
+    lines
 }
 
 /// A soft five-cell highlight band that travels across `label`.
@@ -271,8 +300,7 @@ fn shimmer_segments(label: &str, frame: usize) -> Vec<Segment> {
 }
 
 fn render_working_status(block: &WorkingStatus, _width: usize) -> Vec<Line> {
-    let frame =
-        GLYPH_SPINNER_FRAMES[(block.spinner_frame as usize) % GLYPH_SPINNER_FRAMES.len()];
+    let frame = GLYPH_SPINNER_FRAMES[(block.spinner_frame as usize) % GLYPH_SPINNER_FRAMES.len()];
     let suffix = block.telemetry.suffix();
     let inner = &suffix[1..suffix.len() - 1]; // "(8s · ↓ 3.2k tok)" -> "8s · ↓ 3.2k tok"
     if block.agent_count > 1 {
@@ -440,10 +468,7 @@ pub(crate) fn wrap_line(segs: &[Segment], width: usize, hang: usize) -> Vec<Line
                 continue; // drop leading whitespace on a fresh line
             }
             let tok_w = cell_len(&token);
-            let mut space_w = pending
-                .as_ref()
-                .map(|p| cell_len(&p.text))
-                .unwrap_or(0);
+            let mut space_w = pending.as_ref().map(|p| cell_len(&p.text)).unwrap_or(0);
             let current = *widths.last().expect("non-empty");
             if current > baseline && current + space_w + tok_w > width {
                 // word does not fit — start a continuation line
@@ -707,7 +732,11 @@ fn render_context(block: &ContextBlock, _width: usize) -> Vec<Line> {
                 glyph.repeat(*cells as usize)
             })
             .collect();
-        let legend: Vec<&str> = block.segments.iter().map(|(label, _)| label.as_str()).collect();
+        let legend: Vec<&str> = block
+            .segments
+            .iter()
+            .map(|(label, _)| label.as_str())
+            .collect();
         lines.push(vec![seg(
             format!("  {bar}  {}", legend.join(" · ")),
             StyleToken::Dim,
@@ -752,9 +781,6 @@ fn render_needs_you(block: &NeedsYouBlock, _width: usize) -> Vec<Line> {
     for (index, entry) in block.items.iter().enumerate() {
         let mut row: Vec<Segment> = vec![seg(format!("  {} ", index + 1), StyleToken::Orange)];
         row.extend(needs_you_question_segments(entry));
-        if !entry.reason.is_empty() {
-            row.push(seg(format!(" · {}", entry.reason), StyleToken::Dim));
-        }
         for choice in &entry.choices {
             row.push(seg("  ", StyleToken::Fg));
             row.push(Segment {
@@ -763,6 +789,14 @@ fn render_needs_you(block: &NeedsYouBlock, _width: usize) -> Vec<Line> {
             });
         }
         lines.push(row);
+        if !entry.reason.is_empty() {
+            // The governance escalation reason as its own dim WHY line —
+            // never inlined into the question row (deferred-decision UX).
+            lines.push(vec![seg(
+                crate::ui::needs_you::decision_why_line(&entry.reason),
+                StyleToken::Dim,
+            )]);
+        }
     }
     lines
 }
@@ -887,10 +921,7 @@ fn delegate_plan_glyph(status: TodoStatus) -> (&'static str, StyleToken) {
 fn render_delegate_summary(block: &DelegateSummaryBlock, width: usize) -> Vec<Line> {
     let width = width as i64;
     // Python `if block.plan_final:` — falsy for both None and an empty list.
-    let plan_final = block
-        .plan_final
-        .as_deref()
-        .filter(|plan| !plan.is_empty());
+    let plan_final = block.plan_final.as_deref().filter(|plan| !plan.is_empty());
     let running = block
         .entries
         .iter()
@@ -898,7 +929,11 @@ fn render_delegate_summary(block: &DelegateSummaryBlock, width: usize) -> Vec<Li
         .count();
     let mut head: Vec<Segment> = vec![seg("● ", StyleToken::Bright)];
     if running > 0 {
-        let noun = if running == 1 { "delegate" } else { "delegates" };
+        let noun = if running == 1 {
+            "delegate"
+        } else {
+            "delegates"
+        };
         head.push(seg(format!("{running} {noun} running…"), StyleToken::Dim));
     } else {
         let total = block.entries.len();
@@ -1242,7 +1277,10 @@ mod tests {
             .into(),
             "doctor" => DoctorBlock {
                 headline: "1 finding · nothing changed yet".to_string(),
-                healthy: vec!["provider mounted".to_string(), "bundle resolves".to_string()],
+                healthy: vec![
+                    "provider mounted".to_string(),
+                    "bundle resolves".to_string(),
+                ],
                 findings: vec![DoctorFinding::new(1, "bundle override unused")],
                 ..DoctorBlock::new("b21")
             }
@@ -1293,7 +1331,10 @@ mod tests {
             "blocked",
             &["⊘", "git push --force", "continuing without push"],
         ),
-        ("working", &["✳", "Coordinating 3 agents", "esc to interrupt"]),
+        (
+            "working",
+            &["✳", "Coordinating 3 agents", "esc to interrupt"],
+        ),
         ("recap", &["✳", "Goal:", "Next:"]),
         ("answer", &["pytest", "done", "Second line."]),
         (
@@ -1314,7 +1355,12 @@ mod tests {
         ),
         (
             "doctor",
-            &["Doctor", "✔", "provider mounted", "1 bundle override unused"],
+            &[
+                "Doctor",
+                "✔",
+                "provider mounted",
+                "1 bundle override unused",
+            ],
         ),
         (
             "improve",
@@ -1378,7 +1424,10 @@ mod tests {
     #[test]
     fn test_narration_exact() {
         let lines = render_block(&blocks("narration"), 80);
-        assert_eq!(line_plain(&lines[0]), "● Checking the durable session store");
+        assert_eq!(
+            line_plain(&lines[0]),
+            "● Checking the durable session store"
+        );
         assert_eq!(lines[0][0].style_token, StyleToken::Bright);
         assert_eq!(lines[0][1].style_token, StyleToken::Fg);
     }
@@ -1413,8 +1462,12 @@ mod tests {
             ..ToolLine::new("changes", "Changed 1 file")
         };
         let lines = render_block(&block.into(), 100);
-        assert_eq!(line_plain(&lines[0]), "  ● Changed 1 file · click to expand");
-        let body_tokens: Vec<StyleToken> = lines[2..].iter().map(|line| line[0].style_token).collect();
+        assert_eq!(
+            line_plain(&lines[0]),
+            "  ● Changed 1 file · click to expand"
+        );
+        let body_tokens: Vec<StyleToken> =
+            lines[2..].iter().map(|line| line[0].style_token).collect();
         assert_eq!(
             body_tokens,
             vec![
@@ -1435,7 +1488,10 @@ mod tests {
         // Mockup toolLine never mutates its head on toggle: the '· click to
         // expand' hint stays visible while the body is expanded.
         let lines = render_block(&blocks("tool_expanded"), 80);
-        assert_eq!(line_plain(&lines[0]), "  ● Ran 2 shell commands · click to expand");
+        assert_eq!(
+            line_plain(&lines[0]),
+            "  ● Ran 2 shell commands · click to expand"
+        );
         assert_eq!(line_plain(&lines[1]), "      1214 passed");
         assert_eq!(line_plain(&lines[2]), "      build succeeded");
         assert!(lines[1]
@@ -1680,7 +1736,10 @@ mod tests {
             line_plain(&lines[1]),
             "  ¹ \"all tests pass\" → pytest run · 34 passed"
         );
-        assert_eq!(line_plain(&lines[2]), "  ² \"3 files changed\" → git diff --stat");
+        assert_eq!(
+            line_plain(&lines[2]),
+            "  ² \"3 files changed\" → git diff --stat"
+        );
         // No background highlight on claims (mockup renders them plain).
         assert!(lines
             .iter()
@@ -1690,7 +1749,10 @@ mod tests {
     #[test]
     fn test_ledger_exact() {
         let lines = render_block(&blocks("ledger"), 80);
-        assert_eq!(line_plain(&lines[0]), "· Session ledger  a1b2c3 · dev-bundle");
+        assert_eq!(
+            line_plain(&lines[0]),
+            "· Session ledger  a1b2c3 · dev-bundle"
+        );
         // Header after the blue '· ' is one plain fg run; stats line is dim.
         assert_eq!(lines[0][1].style_token, StyleToken::Fg);
         assert!(!lines[0][1].bold);
@@ -1720,6 +1782,8 @@ mod tests {
 
     #[test]
     fn test_needs_you_exact_chip_styling() {
+        // Deferred-decision UX: the escalation reason moved from an inline
+        // `· reason` run to its own dim WHY line under the row.
         let lines = render_block(&blocks("needs_you"), 80);
         // Header is one plain orange run, count never pluralized (mockup).
         assert_eq!(line_plain(&lines[0]), "· Needs you  1 deferred decision");
@@ -1729,12 +1793,17 @@ mod tests {
         assert_eq!(lines[1][0], seg("  1 ", StyleToken::Orange));
         assert_eq!(
             line_plain(&lines[1]),
-            "  1 push branch to fork? · net access denied  [yes · push to fork]"
+            "  1 push branch to fork?  [yes · push to fork]"
         );
         let chip = lines[1].last().expect("segments");
         assert_eq!(chip.text, "[yes · push to fork]");
         assert_eq!(chip.style_token, StyleToken::Green);
         assert_eq!(chip.bg_token, Some(StyleToken::BgTab));
+        // The WHY gets its own dim line — never inlined into the row.
+        assert_eq!(line_plain(&lines[2]), "    why · net access denied");
+        assert!(lines[2]
+            .iter()
+            .all(|segment| segment.style_token == StyleToken::Dim));
     }
 
     #[test]
@@ -1757,7 +1826,10 @@ mod tests {
     #[test]
     fn test_doctor_exact() {
         let lines = render_block(&blocks("doctor"), 80);
-        assert_eq!(line_plain(&lines[0]), "· Doctor  1 finding · nothing changed yet");
+        assert_eq!(
+            line_plain(&lines[0]),
+            "· Doctor  1 finding · nothing changed yet"
+        );
         assert_eq!(lines[0][0].style_token, StyleToken::Blue);
         assert_eq!(lines[0][1].style_token, StyleToken::Fg);
         assert_eq!(line_plain(&lines[1]), "  ✔ provider mounted");
@@ -1881,7 +1953,7 @@ mod tests {
         let markup = render_block_markup(&blocks("user"), 80);
         assert!(markup.contains("[bold $green]"));
         assert!(!markup.contains('#')); // never a color value
-        // The literal "[build]" badge is escaped, not parsed as markup.
+                                        // The literal "[build]" badge is escaped, not parsed as markup.
         assert_eq!(
             markup,
             "[bold $green]❯ [/][$green]\\[build] [/][$bright]Please verify the persistence boundary[/]"
@@ -2053,10 +2125,7 @@ width matrix pins.";
     fn test_answer_wrap_matches_python_oracle_at_wide_widths() {
         let block: TranscriptBlock = Answer {
             clickable: false,
-            ..Answer::new(
-                "a1",
-                crate::ui::live_tail::answer_spans(WIDE_ANSWER_SOURCE),
-            )
+            ..Answer::new("a1", crate::ui::live_tail::answer_spans(WIDE_ANSWER_SOURCE))
         }
         .into();
         for (width, oracle) in [
@@ -2241,13 +2310,18 @@ width matrix pins.";
     }
 
     fn plan_items() -> Vec<TodoItem> {
-        ["scan provider docs", "migrate session store", "run store tests", "synthesize findings"]
-            .iter()
-            .map(|content| TodoItem {
-                status: TodoStatus::Completed,
-                ..TodoItem::new(*content)
-            })
-            .collect()
+        [
+            "scan provider docs",
+            "migrate session store",
+            "run store tests",
+            "synthesize findings",
+        ]
+        .iter()
+        .map(|content| TodoItem {
+            status: TodoStatus::Completed,
+            ..TodoItem::new(*content)
+        })
+        .collect()
     }
 
     #[test]
@@ -2293,7 +2367,10 @@ width matrix pins.";
             duration_s: 42.0,
             ..DelegateSummaryBlock::new("b1")
         };
-        assert_eq!(delegate_plain(block, 97), vec!["● Used 3 delegates · 42s ▸"]);
+        assert_eq!(
+            delegate_plain(block, 97),
+            vec!["● Used 3 delegates · 42s ▸"]
+        );
     }
 
     #[test]

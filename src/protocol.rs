@@ -13,6 +13,10 @@ use crate::kernel::events::{parse_event, UIEvent};
 use serde_json::{json, Value};
 
 /// One decoded backend line, as the app-loop queue carries it.
+// Transient queue items consumed one at a time — never stored in bulk, so
+// the size gap the additive Notification deferral fields opened between
+// variants costs nothing worth an indirection.
+#[allow(clippy::large_enum_variant)]
 #[derive(Clone, Debug, PartialEq)]
 pub enum WireEvent {
     /// A normalized `runtime.event` (real kinds from kernel/events.py).
@@ -93,6 +97,15 @@ pub fn steer(text: &str) -> Value {
 }
 pub fn approve(ticket_id: &str, choice: &str) -> Value {
     json!({ "op": "approve", "ticket_id": ticket_id, "choice": choice })
+}
+/// Answer a DEFERRED needs-you decision (additive op). A deferral has NO
+/// live broker ticket — the Python governance hook parks the item straight
+/// into `NeedsYouQueue` and deny-and-continues, so `approve` can never
+/// reach it. `kernel/serve.py` routes this to `runtime.needs_you.answer`
+/// (the SAME kernel queue the in-process TUI answers); the
+/// StepBoundaryBridge injects the answer at the next `provider:request`.
+pub fn decide(decision_id: &str, answer: &str) -> Value {
+    json!({ "op": "decision", "decision_id": decision_id, "answer": answer })
 }
 pub fn interrupt() -> Value {
     json!({ "op": "interrupt" })

@@ -42,8 +42,8 @@ use crate::commands::permissions::PermissionSurface;
 use crate::commands::registry::{CommandRegistry, CommandSpec};
 use crate::kernel::events as ev;
 use crate::model::blocks::{
-    Answer, BlockIdAllocator, EvidenceBlock, Segment, SessionBanner, SteerEcho, StyleToken,
-    TodoItem, ToolLine, TranscriptBlock, UserLine,
+    Answer, BlockIdAllocator, EvidenceBlock, Narration, Segment, SessionBanner, SteerEcho,
+    StyleToken, TodoItem, ToolLine, TranscriptBlock, UserLine,
 };
 use crate::model::lanes::LaneRegistry;
 use crate::model::modes::{cycle_mode, get_mode, ModeProfile};
@@ -76,12 +76,13 @@ use crate::ui::footer::FooterState;
 use crate::ui::keymap::Context;
 use crate::ui::lanes_panel::{LanesMsg, LanesPanel};
 use crate::ui::live_tail::LiveTail;
+use crate::ui::needs_you::applying_decision_line;
 use crate::ui::notices::NoticeSlot;
 use crate::ui::notifications::Reason;
 use crate::ui::palette::{PaletteMessage, PaletteStrip};
-use crate::ui::plan_panel::PlanPanel;
+use crate::ui::plan_panel::{plan_drill_notice, PlanPanel};
 use crate::ui::queued_strip::QueuedStrip;
-use crate::ui::reducer::{ReducerHost, ReducerOptions, TranscriptReducer};
+use crate::ui::reducer::{DeferralDetail, ReducerHost, ReducerOptions, TranscriptReducer};
 use crate::ui::rewind_strip::{RewindMsg, RewindStrip};
 use crate::ui::runtime_adapter::{RuntimeAdapter, RuntimeAdapterBase};
 use crate::ui::session_ops_controller::{SessionOpsAdapter, SessionOpsController, SessionOpsHost};
@@ -183,8 +184,9 @@ pub struct UiState {
     // -- cross-callback flags the App settles after each event ------------
     /// `lanes_changed` fired — the App re-feeds the lanes panel.
     pub lanes_dirty: bool,
-    /// Deferred decisions from `decision_deferred` (message, decision_id).
-    pub pending_deferrals: Vec<(String, String)>,
+    /// Deferred decisions from `decision_deferred`
+    /// (message, decision_id, wire detail — all-empty for legacy events).
+    pub pending_deferrals: Vec<(String, String, DeferralDetail)>,
     /// End-of-turn queue duties pending (drained once events settle).
     pub turn_queues_pending: bool,
     /// Live-tail trailing repaint deadline (monotonic; `LiveTail::feed`).
@@ -448,11 +450,11 @@ impl ReducerHost for Shell {
         let changed = ui.title.set_running(false);
         ui.note_title(changed);
         ui.turn_queues_pending = true; // drained once end-of-turn events settle (§5)
-        // Attention signal (Python `_notify_attention("turn_finished")`):
-        // ring after long turns only — policy + rationale in
-        // app_support::attention_bell_needed. Caveat: Python's rung 1 is the
-        // driver-safe `App.bell`; neither client knows terminal focus, so
-        // the rule is purely elapsed-time-based here too.
+                                       // Attention signal (Python `_notify_attention("turn_finished")`):
+                                       // ring after long turns only — policy + rationale in
+                                       // app_support::attention_bell_needed. Caveat: Python's rung 1 is the
+                                       // driver-safe `App.bell`; neither client knows terminal focus, so
+                                       // the rule is purely elapsed-time-based here too.
         let elapsed = ui.turn_started_at.take().map_or(0.0, |at| monotonic() - at);
         if app_support::attention_bell_needed(Reason::TurnFinished, elapsed, None) {
             ui.bell_pending = true;
@@ -474,11 +476,12 @@ impl ReducerHost for Shell {
         // (`App::handle_wire`), mirroring Python's `present_approval`.
     }
 
-    fn decision_deferred(&mut self, message: &str, decision_id: &str) {
-        self.0
-            .borrow_mut()
-            .pending_deferrals
-            .push((message.to_string(), decision_id.to_string()));
+    fn decision_deferred(&mut self, message: &str, decision_id: &str, detail: &DeferralDetail) {
+        self.0.borrow_mut().pending_deferrals.push((
+            message.to_string(),
+            decision_id.to_string(),
+            detail.clone(),
+        ));
     }
 
     fn stream_opened(&mut self, block_type: &str) {
@@ -540,17 +543,18 @@ pub struct DemoAdapter {
 }
 
 impl DemoAdapter {
-    pub fn new(
-        runtime: Rc<RefCell<ScriptedDemoRuntime>>,
-        wiring: Rc<RefCell<DemoWiring>>,
-    ) -> Self {
+    pub fn new(runtime: Rc<RefCell<ScriptedDemoRuntime>>, wiring: Rc<RefCell<DemoWiring>>) -> Self {
         let mut base = RuntimeAdapterBase::new();
         base.bundle_name = DEMO_BUNDLE.to_string();
         base.model_name = DEMO_MODEL.to_string();
         base.session_short = DEMO_SESSION_SHORT.to_string();
         base.banner = (DEMO_BANNER.0.to_string(), DEMO_BANNER.1.to_string());
         base.session_cost_start = wiring.borrow().session_cost_start();
-        Self { base, runtime, wiring }
+        Self {
+            base,
+            runtime,
+            wiring,
+        }
     }
 }
 
@@ -616,12 +620,11 @@ impl RuntimeAdapter for DemoAdapter {
         session_id: &str,
         allocator: &mut BlockIdAllocator,
     ) -> Option<Vec<TranscriptBlock>> {
-        self.wiring.borrow().lane_blocks(name, session_id, allocator)
+        self.wiring
+            .borrow()
+            .lane_blocks(name, session_id, allocator)
     }
-    fn evidence_links(
-        &mut self,
-        answer_text: &str,
-    ) -> Vec<crate::model::evidence::EvidenceLink> {
+    fn evidence_links(&mut self, answer_text: &str) -> Vec<crate::model::evidence::EvidenceLink> {
         self.wiring.borrow().evidence_links(answer_text)
     }
     fn deferred_decision(
@@ -739,7 +742,10 @@ impl App {
                 spec_lookup: Some(Box::new({
                     let wiring = Rc::clone(&wiring);
                     move |prompt: &str| {
-                        wiring.borrow().turn_spec(prompt).map(|spec| spec.reducer_spec())
+                        wiring
+                            .borrow()
+                            .turn_spec(prompt)
+                            .map(|spec| spec.reducer_spec())
                     }
                 })),
                 lane_seed_lookup: Some(Box::new({
@@ -1006,7 +1012,10 @@ impl App {
             return;
         };
         if block.session_id != session_id
-            || block.block.get("demo_role").and_then(serde_json::Value::as_str)
+            || block
+                .block
+                .get("demo_role")
+                .and_then(serde_json::Value::as_str)
                 != Some("narration")
         {
             return;
@@ -1053,7 +1062,11 @@ impl App {
                     ..Segment::new(tail.join(" ⏎ "))
                 });
                 let _ = ui.transcript.append(
-                    Answer { clickable: false, ..Answer::new(id, segments) }.into(),
+                    Answer {
+                        clickable: false,
+                        ..Answer::new(id, segments)
+                    }
+                    .into(),
                     monotonic(),
                 );
             }
@@ -1213,7 +1226,7 @@ impl App {
     /// message-only deferrals derive their item through the adapter.
     fn drain_deferrals(&mut self) {
         let pending = { std::mem::take(&mut self.ui.borrow_mut().pending_deferrals) };
-        for (message, decision_id) in pending {
+        for (message, decision_id, detail) in pending {
             let parked = !decision_id.is_empty()
                 && self
                     .needs_you
@@ -1221,10 +1234,23 @@ impl App {
                     .iter()
                     .any(|item| item.decision_id == decision_id);
             if !parked {
-                let (question, reason, choices, highlight, action) = self
-                    .adapter
-                    .borrow_mut()
-                    .deferred_decision(&message, &decision_id);
+                let (question, reason, choices, highlight, action) = if detail.question.is_empty() {
+                    // Legacy/scripted deferral: derive through the adapter.
+                    self.adapter
+                        .borrow_mut()
+                        .deferred_decision(&message, &decision_id)
+                } else {
+                    // Wire deferral detail (additive Notification fields):
+                    // park verbatim, keyed by the BACKEND decision id so
+                    // the `decision` op can answer the same kernel item.
+                    (
+                        detail.question,
+                        detail.reason,
+                        detail.choices,
+                        detail.highlight,
+                        detail.action,
+                    )
+                };
                 let _ = self.needs_you.defer(
                     &question,
                     &reason,
@@ -1232,6 +1258,7 @@ impl App {
                         choices,
                         highlight,
                         action,
+                        decision_id: decision_id.clone(),
                         ..DeferOptions::default()
                     },
                 );
@@ -1263,7 +1290,9 @@ impl App {
         // so (Python `finish_turn_queues`): silent loss of typed input
         // reads as a bug. `sync_steer_echoes` drops the ↳ echoes.
         if !self.steering.drain_steers().is_empty() {
-            self.ui.borrow_mut().show_notice(STEER_DISCARDED_NOTICE, None);
+            self.ui
+                .borrow_mut()
+                .show_notice(STEER_DISCARDED_NOTICE, None);
         }
         self.sync_steer_echoes();
         if let Some(message) = self.steering.consume_next_turn_message() {
@@ -1312,7 +1341,9 @@ impl App {
             let running = self.ui.borrow().turn_active;
             if running {
                 self.interrupt_turn();
-                self.ui.borrow_mut().show_notice("interrupting… (ctrl+c)", None);
+                self.ui
+                    .borrow_mut()
+                    .show_notice("interrupting… (ctrl+c)", None);
             } else {
                 self.ui.borrow_mut().should_quit = true;
             }
@@ -1373,7 +1404,28 @@ impl App {
                 self.open_rewind_strip(None);
                 return;
             }
+            "ctrl+n" => {
+                self.action_plan_drilldown();
+                return;
+            }
             _ => {}
+        }
+
+        // Needs-you number keys (deferred-decision UX): with the listing
+        // open and the composer empty, 1-9 resolve that numbered decision
+        // with its first (allow) choice — Python's row-click semantics
+        // from the keyboard. A composer with text keeps digits as typing.
+        if let Some(number) = key
+            .chars()
+            .next()
+            .filter(|_| key.chars().count() == 1)
+            .and_then(|c| c.to_digit(10))
+            .map(|d| d as usize)
+            .filter(|d| *d >= 1)
+        {
+            if self.needs_you_number_key(number) {
+                return;
+            }
         }
 
         // A focused evidence block owns its advertised keys (←/→ select ·
@@ -1460,7 +1512,10 @@ impl App {
         // Feed the live width to the kernel's width-aware surface hint (#35).
         self.adapter.borrow().terminal().set_cols(i64::from(width));
         let now = monotonic();
-        if let Some(delay) = ui.transcript.on_resize(width.saturating_sub(2) as usize, now) {
+        if let Some(delay) = ui
+            .transcript
+            .on_resize(width.saturating_sub(2) as usize, now)
+        {
             ui.reflow_deadline = Some(now + delay);
         }
         if let Some(bar) = ui.approval.as_mut() {
@@ -1522,7 +1577,10 @@ impl App {
         let y = y.clamp(rect.y, rect.y + rect.height - 1);
         let line = layout.transcript_scroll + (y - rect.y) as usize;
         let x = x.clamp(rect.x, rect.x + rect.width - 1);
-        Some((line.min(layout.transcript_total_lines - 1), (x - rect.x) as usize))
+        Some((
+            line.min(layout.transcript_total_lines - 1),
+            (x - rect.x) as usize,
+        ))
     }
 
     /// Reveal a block (Python `transcript.scroll_block_visible`): release
@@ -1645,6 +1703,31 @@ impl App {
             };
             if let Some(msg) = msg {
                 self.handle_transcript_msg(msg);
+                return;
+            }
+            // Needs-you decision rows/chips (the previously-recorded
+            // NOT-WIRED gap): map the click's (row, col) through the
+            // widget's hit-testing list — a chip span resolves with THAT
+            // chip's answer, anywhere else on the row with the first
+            // choice (Python `_ChoiceChip`/`_DecisionRow.on_click`).
+            let taken = {
+                let col = self.transcript_content_pos(x, y).map(|(_, col)| col);
+                let ui = self.ui.borrow();
+                match (ui.transcript.get_widget(&block_id), col) {
+                    (
+                        Some(crate::ui::transcript::TranscriptWidget::NeedsYou(widget)),
+                        Some(col),
+                    ) => {
+                        // The frame paints blocks unwrapped (ratatui clips),
+                        // so hit-test the unwrapped layout: usize::MAX
+                        // width means "never wrap the chips".
+                        widget.list().hit(usize::MAX, row, col)
+                    }
+                    _ => None,
+                }
+            };
+            if let Some(taken) = taken {
+                self.apply_decision(&taken.item_id, &taken.choice);
             }
         }
     }
@@ -1655,7 +1738,9 @@ impl App {
     pub fn on_mouse_drag(&mut self, x: u16, y: u16) {
         let anchor = self.ui.borrow().selection_drag_anchor;
         let Some(anchor) = anchor else { return };
-        let Some(head) = self.transcript_content_pos(x, y) else { return };
+        let Some(head) = self.transcript_content_pos(x, y) else {
+            return;
+        };
         let mut ui = self.ui.borrow_mut();
         ui.selection = Some((anchor, head));
         ui.selection_settle_deadline = Some(monotonic() + SELECTION_SETTLE_SECONDS);
@@ -1717,7 +1802,10 @@ impl App {
     fn handle_transcript_msg(&mut self, msg: TranscriptMsg) {
         match msg {
             TranscriptMsg::ToolLineToggled { block_id, .. } => {
-                self.ui.borrow_mut().transcript.on_tool_line_toggled(&block_id);
+                self.ui
+                    .borrow_mut()
+                    .transcript
+                    .on_tool_line_toggled(&block_id);
             }
             TranscriptMsg::DelegateSummaryToggled { block_id, expanded } => {
                 let mut ui = self.ui.borrow_mut();
@@ -1729,7 +1817,10 @@ impl App {
                 }
             }
             TranscriptMsg::ThinkingToggled { block_id, .. } => {
-                self.ui.borrow_mut().transcript.on_thinking_toggled(&block_id);
+                self.ui
+                    .borrow_mut()
+                    .transcript
+                    .on_thinking_toggled(&block_id);
             }
             TranscriptMsg::CopyCodeFence { text, .. } => {
                 let _ = app_support::os_clipboard_copy(&text);
@@ -1770,7 +1861,10 @@ impl App {
                     }
                 }
                 // Mockup revealEvidence ends with this exact notice.
-                ui.show_notice("evidence revealed · every claim traces to a tool call", None);
+                ui.show_notice(
+                    "evidence revealed · every claim traces to a tool call",
+                    None,
+                );
             }
             TranscriptMsg::OpenRewind { checkpoint_id } => {
                 let index = self
@@ -1789,16 +1883,17 @@ impl App {
                 if !link.tool_call_id.is_empty() {
                     let target = {
                         let ui = self.ui.borrow();
-                        ui.transcript.blocks().into_iter().find_map(|block| {
-                            match block {
+                        ui.transcript
+                            .blocks()
+                            .into_iter()
+                            .find_map(|block| match block {
                                 TranscriptBlock::ToolLine(tool)
                                     if tool.tool_call_ids.contains(&link.tool_call_id) =>
                                 {
                                     Some(tool)
                                 }
                                 _ => None,
-                            }
-                        })
+                            })
                     };
                     if let Some(tool) = target {
                         let tool_id = tool.id.clone();
@@ -1894,7 +1989,9 @@ impl App {
                 ComposerMessage::CycleModeRequested => self.action_cycle_mode_impl(),
                 ComposerMessage::PasteImage => {
                     // kernel/clipboard is an unported unit — honest no-image.
-                    self.ui.borrow_mut().show_notice("no image in clipboard", None);
+                    self.ui
+                        .borrow_mut()
+                        .show_notice("no image in clipboard", None);
                 }
             }
         }
@@ -1970,7 +2067,13 @@ impl App {
             return;
         }
         // A focused lane targets THAT delegate (issue #39).
-        let focused = { self.ui.borrow().transcript.focused_lane().map(str::to_string) };
+        let focused = {
+            self.ui
+                .borrow()
+                .transcript
+                .focused_lane()
+                .map(str::to_string)
+        };
         if let Some(focused) = focused {
             if let Some(record) = self.reducer.lanes().get(&focused) {
                 if record.lane.state != crate::model::lanes::LaneStateName::Done {
@@ -2072,7 +2175,10 @@ impl App {
             // Mid-boot submits keep the supervisor's words (Python parity).
             let mut ui = self.ui.borrow_mut();
             ui.composer.insert_text(text);
-            ui.show_notice("session still starting · message kept in the composer", None);
+            ui.show_notice(
+                "session still starting · message kept in the composer",
+                None,
+            );
             return;
         }
         self.adapter.borrow_mut().submit(text, &[]);
@@ -2109,7 +2215,9 @@ impl App {
             let bar = ui.approval.take();
             bar.map(|bar| (bar.prompt, bar.options))
         };
-        let Some((prompt, options)) = parked else { return };
+        let Some((prompt, options)) = parked else {
+            return;
+        };
         let _ = ticket_id; // broker routing is backend-side over the wire
         let question = prompt.trim().to_string();
         if !question.is_empty() {
@@ -2164,7 +2272,9 @@ impl App {
                 self.sync_lanes_panel();
                 self.reducer.repaint_lane_tail();
                 let name = record.lane.name;
-                self.ui.borrow_mut().show_notice(&format!("tail · {name}"), None);
+                self.ui
+                    .borrow_mut()
+                    .show_notice(&format!("tail · {name}"), None);
             }
         }
     }
@@ -2195,8 +2305,14 @@ impl App {
             }
         };
         match toggled {
-            Some(true) => self.ui.borrow_mut().show_notice("thinking · expanded", None),
-            Some(false) => self.ui.borrow_mut().show_notice("thinking · collapsed", None),
+            Some(true) => self
+                .ui
+                .borrow_mut()
+                .show_notice("thinking · expanded", None),
+            Some(false) => self
+                .ui
+                .borrow_mut()
+                .show_notice("thinking · collapsed", None),
             None => {
                 let mut ui = self.ui.borrow_mut();
                 let revealed = ui.live_tail.toggle_reveal(monotonic());
@@ -2223,6 +2339,96 @@ impl App {
                 let _ = ui.transcript.append(block.into(), monotonic());
             }
         }
+    }
+
+    /// Act on a deferred decision (Python `app_support.apply_decision`):
+    /// answer the local queue, log `Applying decision: …`, record the
+    /// override for /improve, and — the protocol half — send the additive
+    /// `decision` op so the BACKEND's parked NeedsYouQueue item resolves
+    /// too (a deferral has no live broker ticket, so `approve` can never
+    /// reach it; kernel/serve.py answers `runtime.needs_you` and the
+    /// StepBoundaryBridge injects the answer at the next step boundary).
+    pub fn apply_decision(&mut self, decision_id: &str, answer: &str) {
+        let item = match self.needs_you.answer(decision_id, answer) {
+            Ok(item) => item,
+            Err(error) => {
+                self.ui.borrow_mut().show_notice(&error.to_string(), None);
+                return;
+            }
+        };
+        let narration = {
+            let text = self
+                .adapter
+                .borrow_mut()
+                .decision_narration(answer, &item.action);
+            if text.is_empty() {
+                applying_decision_line(answer)
+            } else {
+                text
+            }
+        };
+        let id = self.allocator.borrow_mut().next_id();
+        let _ = self
+            .ui
+            .borrow_mut()
+            .transcript
+            .append(Narration::new(id, narration).into(), monotonic());
+        // The denied ACTION is the /improve join key (DenialLog counts by
+        // action); the chip label is only the fallback for actionless items.
+        let key = if item.action.is_empty() {
+            answer.to_string()
+        } else {
+            item.action.clone()
+        };
+        let _ = self.journal.lock().unwrap().record_override(&key);
+        self.adapter.borrow_mut().decide(decision_id, answer);
+    }
+
+    /// Number key with the needs-you listing open: resolve the numbered
+    /// decision with its first (allow) choice — the keyboard spelling of
+    /// Python's row click. Returns whether the key was consumed.
+    fn needs_you_number_key(&mut self, number: usize) -> bool {
+        let taken = {
+            let ui = self.ui.borrow();
+            if !ui.composer.text().is_empty() {
+                return false; // typing "12 tests pass" must stay text
+            }
+            ui.transcript
+                .blocks()
+                .into_iter()
+                .rev()
+                .find_map(|block| match block {
+                    TranscriptBlock::NeedsYou(listing) => Some(listing),
+                    _ => None,
+                })
+                .and_then(|listing| {
+                    let entry = listing.items.get(number.checked_sub(1)?)?;
+                    let first = entry.choices.first()?;
+                    Some((entry.decision_id.clone(), first.answer.clone()))
+                })
+        };
+        match taken {
+            Some((decision_id, answer)) => {
+                self.apply_decision(&decision_id, &answer);
+                true
+            }
+            None => false,
+        }
+    }
+
+    /// ctrl+n: cycle the plan panel's row window (default → +2 → +3).
+    ///
+    /// The todo data model is flat (no sub-items), so drilling honestly
+    /// shows MORE rows of the same list; a hidden `⋮ +N more` shrinks
+    /// accordingly. No-op notice when the panel is not on screen.
+    pub fn action_plan_drilldown(&mut self) {
+        let mut ui = self.ui.borrow_mut();
+        if !ui.plan_panel.display() {
+            ui.show_notice("no plan panel to drill", None);
+            return;
+        }
+        let extra = ui.plan_panel.cycle_drill();
+        ui.show_notice(&plan_drill_notice(extra), None);
     }
 
     pub fn open_rewind_strip(&mut self, index: Option<usize>) {
@@ -2277,7 +2483,11 @@ impl App {
             let mut adapter = self.adapter.borrow_mut();
             adapter.lane_blocks(name, session_id, &mut self.allocator.borrow_mut())
         };
-        let key = if session_id.is_empty() { name } else { session_id };
+        let key = if session_id.is_empty() {
+            name
+        } else {
+            session_id
+        };
         let blocks = blocks.or_else(|| self.reducer.lane_transcript(key));
         let Some(blocks) = blocks else {
             self.ui
@@ -2378,7 +2588,10 @@ impl App {
         }
         let mut ui = self.ui.borrow_mut();
         ui.notices.tick();
-        if ui.live_tail_deadline.is_some_and(|deadline| now >= deadline) {
+        if ui
+            .live_tail_deadline
+            .is_some_and(|deadline| now >= deadline)
+        {
             ui.live_tail_deadline = None;
             ui.live_tail.fire_timer(now);
         }
@@ -2396,13 +2609,16 @@ impl App {
         if ui.transcript.compaction_pending() {
             ui.transcript.compact_history();
         }
-        if ui.title.running() && now - self.last_spinner_frame.get() >= crate::ui::chrome::SPINNER_INTERVAL {
+        if ui.title.running()
+            && now - self.last_spinner_frame.get() >= crate::ui::chrome::SPINNER_INTERVAL
+        {
             self.last_spinner_frame.set(now);
             let changed = ui.title.advance_spinner();
             ui.note_title(changed);
         }
         if ui.lanes_panel.motion_running()
-            && now - self.last_motion_frame.get() >= crate::ui::lanes_panel::LANE_MOTION_INTERVAL_SECONDS
+            && now - self.last_motion_frame.get()
+                >= crate::ui::lanes_panel::LANE_MOTION_INTERVAL_SECONDS
         {
             self.last_motion_frame.set(now);
             ui.lanes_panel.advance_motion();
@@ -2410,14 +2626,14 @@ impl App {
         // Working-label shimmer (Python: each working-status widget's own
         // `_motion_timer` at MOTION_INTERVAL_SECONDS) — without this the
         // band froze at whatever frame the last block replace carried.
-        if now - self.last_working_motion.get()
-            >= crate::ui::transcript::MOTION_INTERVAL_SECONDS
-        {
+        if now - self.last_working_motion.get() >= crate::ui::transcript::MOTION_INTERVAL_SECONDS {
             self.last_working_motion.set(now);
             ui.transcript.advance_working_motion(now);
         }
         let (width, height) = (ui.term_width as usize, ui.term_height as usize);
-        if ui.splash.is_some() && now - self.last_splash_frame.get() >= crate::ui::splash::FRAME_SECONDS {
+        if ui.splash.is_some()
+            && now - self.last_splash_frame.get() >= crate::ui::splash::FRAME_SECONDS
+        {
             self.last_splash_frame.set(now);
             if let Some(splash) = ui.splash.as_mut() {
                 let _ = splash.advance(width, height.saturating_sub(4));
@@ -2435,7 +2651,8 @@ impl App {
     /// visible. FALLBACK only — once a structured `boot.progress` record has
     /// landed, the protocol phases own the status (chatter never overwrites).
     pub fn on_boot_chatter(&mut self, line: &str) {
-        self.boot_chatter_tail.push_back(line.chars().take(160).collect());
+        self.boot_chatter_tail
+            .push_back(line.chars().take(160).collect());
         while self.boot_chatter_tail.len() > 3 {
             self.boot_chatter_tail.pop_front();
         }
@@ -2538,8 +2755,7 @@ impl CommandHost for App {
         let memory = (self.reducer.memory_tokens.max(0) as u64).min(window);
         let tools = (self.reducer.tool_tokens.max(0) as u64).min(window - memory);
         ContextUsage {
-            conversation: (self.reducer.total_tokens.max(0) as u64)
-                .min(window - memory - tools),
+            conversation: (self.reducer.total_tokens.max(0) as u64).min(window - memory - tools),
             tools,
             memory,
             window,
@@ -2710,8 +2926,7 @@ impl CommandHost for App {
                     ui.native_modes.retain(|active| active != name);
                     ui.native_modes.push(name.to_string());
                     ui.show_notice(&format!("mode {name} · native (bundle)"), None);
-                    let conflict =
-                        posture_conflict_notice(ui.mode.id.as_str(), &ui.native_modes);
+                    let conflict = posture_conflict_notice(ui.mode.id.as_str(), &ui.native_modes);
                     if !conflict.is_empty() {
                         ui.show_notice(&conflict, None);
                     }
@@ -2821,7 +3036,9 @@ impl CommandHost for App {
 
     fn rename_session(&self, name: &str) {
         if name.trim().is_empty() {
-            self.ui.borrow_mut().show_notice("usage: /rename <new name>", None);
+            self.ui
+                .borrow_mut()
+                .show_notice("usage: /rename <new name>", None);
             return;
         }
         if self.ops_starting() {
@@ -2865,7 +3082,9 @@ impl CommandHost for App {
 
     fn fork_session(&self, directive: &str) {
         if directive.trim().is_empty() {
-            self.ui.borrow_mut().show_notice("usage: /fork <directive>", None);
+            self.ui
+                .borrow_mut()
+                .show_notice("usage: /fork <directive>", None);
             return;
         }
         if self.ops_starting() {
@@ -3017,7 +3236,10 @@ impl ConfigAdminHost for AdminHost<'_> {
         self.app.adapter.borrow_mut().config_view()
     }
     fn config_toggle(&mut self, category: &str, name: &str, enable: bool) -> (bool, String) {
-        self.app.adapter.borrow_mut().config_toggle(category, name, enable)
+        self.app
+            .adapter
+            .borrow_mut()
+            .config_toggle(category, name, enable)
     }
     fn config_set(&mut self, path: &str, value: &str) -> (bool, String) {
         self.app.adapter.borrow_mut().config_set(path, value)

@@ -515,6 +515,18 @@ ui_event_struct! {
         /// for scripted/legacy notices — the adapter then supplies the
         /// decision data.
         pub decision_id: String = String::new(),
+        // -- deferred-decision detail (additive, `level == "decision"`) --
+        // The in-process Python TUI reads the parked NeedsYouItem off the
+        // shared queue, but this protocol client only sees the event —
+        // without these fields the wire genuinely lacked the escalation
+        // reason and choices. All default-empty: additive on both sides.
+        pub question: String = String::new(),
+        /// The governance escalation / classifier denial reason (the WHY).
+        pub reason: String = String::new(),
+        pub choices: Vec<String> = Vec::new(),
+        pub highlight: String = String::new(),
+        /// The denied action this decision defers (raw command text).
+        pub action: String = String::new(),
     }
 }
 
@@ -1192,8 +1204,7 @@ pub fn normalize(event_name: &str, data: Option<&Payload>) -> Option<UIEvent> {
         "session:end" => Some(UIEvent::SessionEnd(with_env!(SessionEnd, env))),
         "session:fork" => {
             let mut event = with_env!(SessionFork, env);
-            event.source_session_id =
-                get_str(payload, &["source_session_id", "parent_session_id"]);
+            event.source_session_id = get_str(payload, &["source_session_id", "parent_session_id"]);
             Some(UIEvent::SessionFork(event))
         }
         "session:resume" => Some(UIEvent::SessionResume(with_env!(SessionResume, env))),
@@ -1293,6 +1304,14 @@ pub fn normalize(event_name: &str, data: Option<&Payload>) -> Option<UIEvent> {
             event.level = get_str_or(payload, &["level"], "info");
             event.source = get_str(payload, &["source"]);
             event.decision_id = get_str(payload, &["decision_id"]);
+            event.question = get_str(payload, &["question"]);
+            event.reason = get_str(payload, &["reason"]);
+            event.choices = match payload.get("choices") {
+                Some(Value::Array(raw_choices)) => raw_choices.iter().map(py_str).collect(),
+                _ => Vec::new(),
+            };
+            event.highlight = get_str(payload, &["highlight"]);
+            event.action = get_str(payload, &["action"]);
             Some(UIEvent::Notification(event))
         }
         _ => None,
@@ -1685,6 +1704,41 @@ mod tests {
             panic!("expected Notification");
         };
         assert_eq!(event.decision_id, "decision-3");
+        // Additive detail defaults empty on legacy payloads.
+        assert_eq!(event.question, "");
+        assert!(event.choices.is_empty());
+    }
+
+    /// Pins Python tests/test_decision_flow_ux.py::
+    /// test_decision_notification_normalizes_deferral_detail — the additive
+    /// question/reason/choices/highlight/action fields the runtime stamps on
+    /// a kernel-side deferral (deferred-decision UX; without them the wire
+    /// lacked the WHY and the actionable choices).
+    #[test]
+    fn test_notification_carries_deferral_detail() {
+        let payload = with_sid(json!({
+            "message": "decision deferred to queue · Allow x?",
+            "level": "decision",
+            "source": "needs_you",
+            "decision_id": "decision-3",
+            "question": "Allow x?",
+            "reason": "outside configured project boundary without explicit authorization",
+            "choices": ["Allow once", "Deny"],
+            "highlight": "x",
+            "action": "x",
+        }));
+        let event = normalize("user:notification", Some(&payload)).unwrap();
+        let UIEvent::Notification(event) = event else {
+            panic!("expected Notification");
+        };
+        assert_eq!(event.question, "Allow x?");
+        assert_eq!(
+            event.reason,
+            "outside configured project boundary without explicit authorization"
+        );
+        assert_eq!(event.choices, ["Allow once", "Deny"]);
+        assert_eq!(event.highlight, "x");
+        assert_eq!(event.action, "x");
     }
 
     #[test]
@@ -1861,7 +1915,10 @@ mod tests {
             assert_eq!(usage.input_tokens, 2);
             assert_eq!(usage.output_tokens, 4);
             assert_eq!(usage.cache_write, 88471);
-            assert_eq!(usage.cost_usd, Some(Decimal::from_str("1.1061075").unwrap()));
+            assert_eq!(
+                usage.cost_usd,
+                Some(Decimal::from_str("1.1061075").unwrap())
+            );
             // NOTE: the Python test additionally asserts
             // `cost_of(usage) == Decimal("1.1061075")` — that half pins the
             // kernel/cost unit (not ported yet).

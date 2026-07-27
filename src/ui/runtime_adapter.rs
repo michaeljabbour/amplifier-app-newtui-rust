@@ -237,6 +237,15 @@ pub trait RuntimeAdapter {
         let _ = text;
     }
 
+    /// Route a deferred needs-you answer back to the runtime (the
+    /// `decision` wire op). Default no-op — the base/demo adapters answer
+    /// the app's LOCAL queue only (the whole lifecycle is in-process);
+    /// only the protocol adapter forwards, so the BACKEND queue's parked
+    /// item resolves too.
+    fn decide(&mut self, decision_id: &str, answer: &str) {
+        let _ = (decision_id, answer);
+    }
+
     // -- persistent prompt history (cross-session ↑ recall) ------------------
     // The store is keyed per working directory (ADR-0007: the adapter seam
     // owns filesystem/session access). The base and demo adapters have no
@@ -384,7 +393,10 @@ pub trait RuntimeAdapter {
         path: &str,
     ) -> (bool, String) {
         let _ = (kind, operation, path);
-        (false, "directory management needs a real session".to_string())
+        (
+            false,
+            "directory management needs a real session".to_string(),
+        )
     }
 
     /// Fork the session at `checkpoint_id`, then trim `ledger` (spec §9).
@@ -842,6 +854,16 @@ impl RuntimeAdapter for ClientRuntimeAdapter {
     fn steer(&mut self, text: &str) {
         if self.started {
             self.runtime.steer(text);
+        }
+    }
+
+    /// Wire delivery for a deferred-decision answer (`decision` op): the
+    /// backend answers the SAME kernel NeedsYouQueue governance parked the
+    /// item into; the StepBoundaryBridge injects the answer at the next
+    /// `provider:request`. Silent before boot, like `submit`.
+    fn decide(&mut self, decision_id: &str, answer: &str) {
+        if self.started {
+            self.runtime.decide(decision_id, answer);
         }
     }
 
@@ -1317,7 +1339,7 @@ mod tests {
         assert_eq!(item.question, "Run `pytest -q`?");
         assert_eq!(item.choices, options);
         assert_eq!(item.status, NeedsYouStatus::Pending); // parked, not answered
-        // Empty/whitespace prompts never park a ghost decision.
+                                                          // Empty/whitespace prompts never park a ghost decision.
         adapter.defer_approval("t2", "   ", &options);
         assert_eq!(adapter.needs_you().pending_count(), 1);
     }
@@ -1586,8 +1608,8 @@ mod tests {
         adapter.steer("focus on the parser");
         adapter.answer_approval("t1", "Allow once");
         assert!(adapter.interrupt()); // dispatched over the wire
-        // finish_turn_queues parity: the queued next-turn message the app
-        // drains at prompt_complete goes over the wire as a plain submit.
+                                      // finish_turn_queues parity: the queued next-turn message the app
+                                      // drains at prompt_complete goes over the wire as a plain submit.
         adapter.submit_queued("queued follow-up");
         assert_eq!(
             *calls.borrow(),
