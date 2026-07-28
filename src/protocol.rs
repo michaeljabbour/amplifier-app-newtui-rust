@@ -43,6 +43,30 @@ pub enum WireEvent {
     /// (`_run_turn`, which also carries `session_id`). Dropping these left
     /// the splash hanging forever on a dead backend.
     Error { error: String, error_type: String },
+    /// serve `tag.updated` response (additive `tag.add` / `tag.remove`):
+    /// the session's resulting tag set + what changed, for the `/tag`
+    /// confirmation notice. Arrives async on the pump, like turn events.
+    TagUpdated {
+        op: String,
+        ok: bool,
+        tags: Vec<String>,
+        changed: Vec<String>,
+        rejected: Vec<String>,
+        error: String,
+    },
+    /// serve `tag.list` response: the live session's tags.
+    TagList { tags: Vec<String> },
+    /// serve `tag.sessions` response: stored sessions carrying a tag
+    /// (each row feeds `sessions_spans`, so tags render there too).
+    TagSessions { tag: String, sessions: Vec<TagSessionRow> },
+}
+
+/// One row of a `tag.sessions` response (a stored session + its tags).
+#[derive(Clone, Debug, PartialEq)]
+pub struct TagSessionRow {
+    pub session_id: String,
+    pub name: String,
+    pub tags: Vec<String>,
 }
 
 /// Decode one backend stdout line into a [`WireEvent`] (or `None` to ignore).
@@ -75,6 +99,30 @@ pub fn decode_wire(line: &str) -> Option<WireEvent> {
             action: v["action"].as_str().unwrap_or("").to_string(),
             detail: v["detail"].as_str().unwrap_or("").to_string(),
         }),
+        "tag.updated" => Some(WireEvent::TagUpdated {
+            op: v["op"].as_str().unwrap_or("").to_string(),
+            ok: v["ok"].as_bool().unwrap_or(false),
+            tags: str_vec(&v["tags"]),
+            changed: str_vec(&v["changed"]),
+            rejected: str_vec(&v["rejected"]),
+            error: v["error"].as_str().unwrap_or("").to_string(),
+        }),
+        "tag.list" => Some(WireEvent::TagList { tags: str_vec(&v["tags"]) }),
+        "tag.sessions" => Some(WireEvent::TagSessions {
+            tag: v["tag"].as_str().unwrap_or("").to_string(),
+            sessions: v["sessions"]
+                .as_array()
+                .map(|rows| {
+                    rows.iter()
+                        .map(|row| TagSessionRow {
+                            session_id: row["session_id"].as_str().unwrap_or("").to_string(),
+                            name: row["name"].as_str().unwrap_or("").to_string(),
+                            tags: str_vec(&row["tags"]),
+                        })
+                        .collect()
+                })
+                .unwrap_or_default(),
+        }),
         "error" => Some(WireEvent::Error {
             error: v["error"].as_str().unwrap_or("").to_string(),
             error_type: v["error_type"].as_str().unwrap_or("").to_string(),
@@ -82,6 +130,14 @@ pub fn decode_wire(line: &str) -> Option<WireEvent> {
         // turn.completed is lifecycle, not transcript.
         _ => None,
     }
+}
+
+/// Extract a JSON array-of-strings field as a `Vec<String>` (non-string
+/// elements and non-arrays yield an empty vec) — the tag lists.
+fn str_vec(v: &Value) -> Vec<String> {
+    v.as_array()
+        .map(|items| items.iter().filter_map(|i| i.as_str().map(str::to_string)).collect())
+        .unwrap_or_default()
 }
 
 pub fn submit(text: &str) -> Value {
@@ -109,6 +165,25 @@ pub fn decide(decision_id: &str, answer: &str) -> Value {
 }
 pub fn interrupt() -> Value {
     json!({ "op": "interrupt" })
+}
+
+// -- session tags (additive metadata ops; live session by default) ---------
+
+/// `tag.add` — attach tags to the live session (no `session_id` → live).
+pub fn tag_add(tags: &[String]) -> Value {
+    json!({ "op": "tag.add", "tags": tags })
+}
+/// `tag.remove` — detach tags from the live session.
+pub fn tag_remove(tags: &[String]) -> Value {
+    json!({ "op": "tag.remove", "tags": tags })
+}
+/// `tag.list` — request the live session's tags.
+pub fn tag_list() -> Value {
+    json!({ "op": "tag.list" })
+}
+/// `tag.sessions` — request stored sessions carrying `tag`.
+pub fn tag_sessions(tag: &str) -> Value {
+    json!({ "op": "tag.sessions", "tag": tag })
 }
 
 #[cfg(test)]
@@ -240,6 +315,64 @@ mod tests {
         assert_eq!(
             decode_wire(r#"{"type": "runtime.event", "event": {"kind": "notice", "text": "x"}}"#),
             None
+        );
+    }
+
+    // -- session tags: op wire shapes + response decode --------------------
+
+    #[test]
+    fn tag_op_wire_shapes() {
+        assert_eq!(
+            tag_add(&["urgent".to_string(), "frontend".to_string()]).to_string(),
+            r#"{"op":"tag.add","tags":["urgent","frontend"]}"#
+        );
+        assert_eq!(
+            tag_remove(&["urgent".to_string()]).to_string(),
+            r#"{"op":"tag.remove","tags":["urgent"]}"#
+        );
+        assert_eq!(tag_list().to_string(), r#"{"op":"tag.list"}"#);
+        assert_eq!(
+            tag_sessions("frontend").to_string(),
+            r#"{"op":"tag.sessions","tag":"frontend"}"#
+        );
+    }
+
+    // Verbatim serve responses (kernel/serve.py::_handle_tag_op shapes).
+    #[test]
+    fn decodes_tag_updated_response() {
+        let line = r#"{"schema_version": 1, "type": "tag.updated", "op": "tag.add", "ok": true, "session_id": "core-01", "tags": ["frontend", "urgent"], "changed": ["urgent"], "rejected": []}"#;
+        assert_eq!(
+            decode_wire(line),
+            Some(WireEvent::TagUpdated {
+                op: "tag.add".into(),
+                ok: true,
+                tags: vec!["frontend".into(), "urgent".into()],
+                changed: vec!["urgent".into()],
+                rejected: vec![],
+                error: String::new(),
+            })
+        );
+    }
+
+    #[test]
+    fn decodes_tag_list_response() {
+        let line = r#"{"schema_version": 1, "type": "tag.list", "op": "tag.list", "ok": true, "session_id": "core-01", "tags": ["a", "b"]}"#;
+        assert_eq!(decode_wire(line), Some(WireEvent::TagList { tags: vec!["a".into(), "b".into()] }));
+    }
+
+    #[test]
+    fn decodes_tag_sessions_response() {
+        let line = r#"{"schema_version": 1, "type": "tag.sessions", "op": "tag.sessions", "ok": true, "tag": "frontend", "sessions": [{"session_id": "abc123", "name": "auth", "tags": ["frontend", "urgent"]}]}"#;
+        assert_eq!(
+            decode_wire(line),
+            Some(WireEvent::TagSessions {
+                tag: "frontend".into(),
+                sessions: vec![TagSessionRow {
+                    session_id: "abc123".into(),
+                    name: "auth".into(),
+                    tags: vec!["frontend".into(), "urgent".into()],
+                }],
+            })
         );
     }
 }

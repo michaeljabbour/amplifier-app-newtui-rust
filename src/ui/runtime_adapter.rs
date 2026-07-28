@@ -274,6 +274,31 @@ pub trait RuntimeAdapter {
         false
     }
 
+    // -- session tags (additive metadata ops) --------------------------------
+    // Fire-and-forget over the wire (like `submit`/`steer`): the response
+    // (`tag.updated`/`tag.list`/`tag.sessions`) arrives async on the pump
+    // and `app.handle_wire` renders it. Defaults no-op — the base/demo
+    // adapter has no backend wire.
+
+    /// `/tag add` — attach tags to the live session (`tag.add`).
+    fn add_session_tags(&mut self, tags: &[String]) {
+        let _ = tags;
+    }
+
+    /// `/tag rm` — detach tags from the live session (`tag.remove`).
+    fn remove_session_tags(&mut self, tags: &[String]) {
+        let _ = tags;
+    }
+
+    /// `/tag list` — request the live session's tags (`tag.list`).
+    fn request_tag_list(&mut self) {}
+
+    /// `/tag sessions <tag>` — request stored sessions carrying `tag`
+    /// (`tag.sessions`).
+    fn request_sessions_by_tag(&mut self, tag: &str) {
+        let _ = tag;
+    }
+
     /// Bundle-composed mode catalog (real sessions); `""` when absent.
     /// Typically a mapping with a `modes` list of {name, description,
     /// source} entries — whatever the mounted mode tool reports.
@@ -884,6 +909,32 @@ impl RuntimeAdapter for ClientRuntimeAdapter {
         }
         self.runtime.interrupt();
         true
+    }
+
+    // Session tags: forward over the wire once live (the response lands
+    // async on the pump). Silent before boot, like `submit`/`steer`.
+    fn add_session_tags(&mut self, tags: &[String]) {
+        if self.started {
+            self.runtime.tag_op(crate::protocol::tag_add(tags));
+        }
+    }
+
+    fn remove_session_tags(&mut self, tags: &[String]) {
+        if self.started {
+            self.runtime.tag_op(crate::protocol::tag_remove(tags));
+        }
+    }
+
+    fn request_tag_list(&mut self) {
+        if self.started {
+            self.runtime.tag_op(crate::protocol::tag_list());
+        }
+    }
+
+    fn request_sessions_by_tag(&mut self, tag: &str) {
+        if self.started {
+            self.runtime.tag_op(crate::protocol::tag_sessions(tag));
+        }
     }
 
     // -- passthrough session ops: the Python `_run_op` guard branch ----------

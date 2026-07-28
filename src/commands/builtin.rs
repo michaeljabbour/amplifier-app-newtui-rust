@@ -199,6 +199,12 @@ fn cmd_fork(ctx: &dyn CommandContext, args: &str) {
     ctx.fork_session(args.trim());
 }
 
+/// `/tag` — organise sessions by short tags; verb-dispatched app-side
+/// (`list` / `add` / `rm` / `sessions`) over the serve `tag.*` ops.
+fn cmd_tag(ctx: &dyn CommandContext, args: &str) {
+    ctx.manage_tags(args.trim());
+}
+
 fn cmd_permissions(ctx: &dyn CommandContext, _args: &str) {
     ctx.open_permissions();
 }
@@ -542,6 +548,13 @@ pub fn builtin_commands() -> Vec<CommandSpec> {
             "snapshot into a new session primed to run a directive",
             "built-in",
             cmd_fork,
+        ),
+        spec(
+            CommandGroup::Between,
+            "/tag",
+            "attach or remove session tags; /tag sessions <tag> filters",
+            "built-in",
+            cmd_tag,
         ),
         // Beyond the mockup table: exit path (amplifier-app-cli parity).
         spec(
@@ -893,6 +906,10 @@ mod tests {
         fn fork_session(&self, directive: &str) {
             self.record(format!("fork_session:{directive}"));
         }
+
+        fn manage_tags(&self, args: &str) {
+            self.record(format!("manage_tags:{args}"));
+        }
     }
 
     fn dec(value: &str) -> Decimal {
@@ -900,7 +917,7 @@ mod tests {
     }
 
     /// The mockup COMMANDS table, verbatim: (group, name, desc, tag).
-    const MOCKUP_TABLE: [(&str, &str, &str, &str); 35] = [
+    const MOCKUP_TABLE: [(&str, &str, &str, &str); 36] = [
         (
             "During",
             "/mode",
@@ -1068,6 +1085,12 @@ mod tests {
             "snapshot into a new session primed to run a directive",
             "built-in",
         ),
+        (
+            "Between",
+            "/tag",
+            "attach or remove session tags; /tag sessions <tag> filters",
+            "built-in",
+        ),
         // Beyond the mockup table: exit path (amplifier-app-cli parity).
         (
             "Between",
@@ -1136,7 +1159,7 @@ mod tests {
     #[test]
     fn test_registry_holds_all_commands() {
         let registry = build_registry();
-        assert_eq!(registry.specs().len(), 35);
+        assert_eq!(registry.specs().len(), 36);
         let grouped = registry.grouped_rows("/");
         assert_eq!(
             grouped

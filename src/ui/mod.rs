@@ -15,6 +15,7 @@ pub mod config_view;
 pub mod directory_admin;
 pub mod lanes_panel;
 pub mod session_ops_view;
+pub mod session_tags;
 pub mod term_probe;
 pub mod transcript;
 pub mod composer;
