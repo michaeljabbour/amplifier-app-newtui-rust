@@ -158,6 +158,10 @@ pub enum ComposerMessage {
     EnterEmpty,
     /// The `[mode]` badge was clicked; the app cycles the mode.
     CycleModeRequested,
+    /// ctrl+e: suspend the TUI and compose the draft in $VISUAL/$EDITOR
+    /// (the app owns the terminal teardown/rebuild + subprocess; the
+    /// composer just posts the intent).
+    OpenExternalEditor,
     /// Forwarded `@file` autocomplete intent (Python posts these through
     /// the same message pump).
     Mention(FileMentionIntent),
@@ -475,6 +479,23 @@ impl Composer {
         self.insert_and_notify(text);
     }
 
+    /// The draft handed to the external editor: the visible input text.
+    ///
+    /// Paste stubs round-trip untouched, so the retained `pastes` map stays
+    /// valid and submit-time `expand` still resolves them.
+    pub fn editor_seed(&self) -> String {
+        self.input.text().to_string()
+    }
+
+    /// Replace the draft with the editor's normalized content, cursor at the
+    /// end (the composer counterpart of the donor `input.setText`).
+    pub fn apply_editor_result(&mut self, text: &str) {
+        self.end_history_navigation();
+        self.input.load_text(text);
+        let end = text.chars().count();
+        self.input.set_cursor_location(cursor_location(text, end));
+    }
+
     /// Load persisted user prompts so resumed sessions keep ↑ history.
     pub fn seed_history<S: AsRef<str>, I: IntoIterator<Item = S>>(&mut self, prompts: I) {
         for prompt in prompts {
@@ -620,6 +641,11 @@ impl Composer {
             // reads the system clipboard off-thread; text paste stays on
             // the terminal's bracketed-paste path (handle_paste).
             self.post(ComposerMessage::PasteImage);
+        } else if key == "ctrl+e" {
+            // Compose the current draft in $VISUAL/$EDITOR (donor parity).
+            // The app owns the terminal teardown/rebuild + subprocess; the
+            // composer just posts the intent.
+            self.post(ComposerMessage::OpenExternalEditor);
         } else if key == "escape" {
             self.post(ComposerMessage::EscPressed);
         } else {
@@ -1253,5 +1279,42 @@ mod tests {
         assert_eq!(cursor_location(text, 4), (1, 1));
         assert_eq!(cursor_location(text, 8), (2, 2));
         assert_eq!(cursor_location(text, 0), (0, 0));
+    }
+
+    #[test]
+    fn test_ctrl_e_posts_open_external_editor() {
+        let mut composer = Composer::default();
+        type_str(&mut composer, "draft");
+        composer.handle_key("ctrl+e");
+        let posted = composer
+            .messages()
+            .iter()
+            .filter(|m| matches!(m, ComposerMessage::OpenExternalEditor))
+            .count();
+        assert_eq!(posted, 1);
+        // the keypress itself does not touch the draft (the app does the edit)
+        assert_eq!(composer.text(), "draft");
+    }
+
+    #[test]
+    fn test_editor_seed_and_apply_editor_result_round_trip() {
+        let mut composer = Composer::default();
+        type_str(&mut composer, "hello world");
+        assert_eq!(composer.editor_seed(), "hello world");
+
+        composer.apply_editor_result("brand new draft");
+        assert_eq!(composer.text(), "brand new draft");
+        assert_eq!(
+            composer.input().cursor_location(),
+            (0, "brand new draft".chars().count())
+        );
+
+        // multi-line result: the cursor lands on the last line's end
+        composer.apply_editor_result("line one\nline two");
+        assert_eq!(composer.text(), "line one\nline two");
+        assert_eq!(
+            composer.input().cursor_location(),
+            (1, "line two".chars().count())
+        );
     }
 }

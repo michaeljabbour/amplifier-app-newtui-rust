@@ -6,7 +6,8 @@
 
 use amplifier_newtui_rs::{app, core_client, message, protocol, runtime, ui};
 
-use app::{App, DemoAdapter};
+use amplifier_newtui_rs::kernel::external_editor;
+use app::{App, DemoAdapter, EditorRequest};
 use core_client::CoreClientRuntime;
 use crossterm::event as cterm;
 use crossterm::event::{
@@ -23,7 +24,9 @@ use runtime::ScriptedDemoRuntime;
 use std::cell::RefCell;
 use std::io::{self, Stdout};
 use std::rc::Rc;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{channel, Sender};
+use std::sync::Arc;
 use std::thread;
 use std::time::Duration;
 use ui::demo_wiring::DemoWiring;
@@ -32,7 +35,10 @@ use ui::runtime_adapter::ClientRuntimeAdapter;
 fn main() -> io::Result<()> {
     let perf = PerfLog::from_env();
     let (tx, rx) = channel::<Msg>();
-    spawn_input_reader(tx.clone());
+    // Shared brake so the input reader releases stdin while the external
+    // editor (ctrl+e) owns the terminal (see run_external_editor).
+    let input_paused = Arc::new(AtomicBool::new(false));
+    spawn_input_reader(tx.clone(), Arc::clone(&input_paused));
     spawn_ticker(tx.clone());
 
     // Probe the hosting terminal once so the advertised queue chord matches
@@ -127,6 +133,11 @@ fn main() -> io::Result<()> {
             Msg::BootChatter(line) => app.on_boot_chatter(&line),
             Msg::BackendExited => app.on_backend_exited(),
             Msg::Tick => app.tick(),
+        }
+        // A ctrl+e compose was parked this iteration: run the editor with the
+        // real terminal, then repaint (the ratatui analogue of App.suspend).
+        if let Some(request) = app.take_pending_editor() {
+            run_external_editor(&mut terminal, &mut app, request, &input_paused)?;
         }
         if app.should_quit() {
             break;
@@ -425,8 +436,13 @@ fn resolve_backend(
     cmd
 }
 
-fn spawn_input_reader(tx: Sender<Msg>) {
+fn spawn_input_reader(tx: Sender<Msg>, paused: Arc<AtomicBool>) {
     thread::spawn(move || loop {
+        if paused.load(Ordering::Relaxed) {
+            // The external editor owns the terminal; do not steal its stdin.
+            thread::sleep(Duration::from_millis(20));
+            continue;
+        }
         if cterm::poll(Duration::from_millis(200)).unwrap_or(false) {
             if let Ok(ev) = cterm::read() {
                 if tx.send(Msg::Term(ev)).is_err() {
@@ -472,6 +488,75 @@ fn restore_terminal(terminal: &mut Terminal<CrosstermBackend<Stdout>>) -> io::Re
         LeaveAlternateScreen
     )?;
     terminal.show_cursor()
+}
+
+/// Suspend the TUI around the external editor, then feed the result back.
+///
+/// The ratatui analogue of Python Textual's `App.suspend`: crossterm has no
+/// suspend context, so we tear the alternate screen + raw mode down, run the
+/// editor with the real terminal, rebuild them, and repaint. The input reader
+/// is paused first (and given a beat to drain any in-flight poll) so it never
+/// steals the editor's stdin. All temp-file logic lives in kernel/external_editor.
+fn run_external_editor(
+    terminal: &mut Terminal<CrosstermBackend<Stdout>>,
+    app: &mut App,
+    request: EditorRequest,
+    input_paused: &AtomicBool,
+) -> io::Result<()> {
+    let environ = external_editor::current_environ();
+    input_paused.store(true, Ordering::Relaxed);
+    // Let any in-flight poll (<=200ms) finish so the editor gets a clean stdin.
+    thread::sleep(Duration::from_millis(250));
+
+    let outcome = {
+        let mut runner =
+            |argv: &[String], cwd: Option<&str>| -> io::Result<external_editor::EditorExit> {
+                suspend_terminal(terminal)?;
+                let mut command = std::process::Command::new(&argv[0]);
+                command.args(&argv[1..]);
+                if let Some(dir) = cwd {
+                    command.current_dir(dir);
+                }
+                let status = command.status();
+                resume_terminal(terminal)?;
+                let status = status?;
+                Ok(match status.code() {
+                    Some(code) => external_editor::EditorExit::Code(code),
+                    None => external_editor::EditorExit::Signal,
+                })
+            };
+        external_editor::compose_in_editor(&request.draft, &environ, None, &mut runner)
+    };
+
+    input_paused.store(false, Ordering::Relaxed);
+    app.apply_editor_outcome(outcome);
+    Ok(())
+}
+
+/// Tear down the alternate screen + raw mode so a child process owns the TTY
+/// (mirror of setup_terminal, without dropping the `Terminal`).
+fn suspend_terminal(terminal: &mut Terminal<CrosstermBackend<Stdout>>) -> io::Result<()> {
+    disable_raw_mode()?;
+    execute!(
+        terminal.backend_mut(),
+        cterm::DisableMouseCapture,
+        cterm::DisableBracketedPaste,
+        LeaveAlternateScreen
+    )?;
+    terminal.show_cursor()
+}
+
+/// Rebuild the alternate screen + raw mode after the child exits, and clear
+/// so no editor residue survives into the next draw.
+fn resume_terminal(terminal: &mut Terminal<CrosstermBackend<Stdout>>) -> io::Result<()> {
+    enable_raw_mode()?;
+    execute!(
+        terminal.backend_mut(),
+        EnterAlternateScreen,
+        cterm::EnableBracketedPaste,
+        cterm::EnableMouseCapture
+    )?;
+    terminal.clear()
 }
 
 // ---------------------------------------------------------------------------

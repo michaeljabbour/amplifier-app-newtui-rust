@@ -206,6 +206,9 @@ pub struct UiState {
     /// The native terminal title to emit (OSC), already deduped by
     /// `TitleBar::repaint`; the main loop drains it.
     pub pending_title: Option<String>,
+    /// A ctrl+e external-editor compose was requested; the main loop drains
+    /// it, suspends the TUI around $EDITOR, and applies the outcome.
+    pub pending_editor: Option<EditorRequest>,
     /// A `boot.progress` record landed: the protocol phases own the splash
     /// status from here on (raw stderr chatter no longer overwrites them).
     pub boot_progress_seen: bool,
@@ -280,6 +283,7 @@ impl UiState {
             turn_started_at: None,
             bell_pending: false,
             pending_title: None,
+            pending_editor: None,
             boot_progress_seen: false,
             selection: None,
             selection_drag_anchor: None,
@@ -657,6 +661,14 @@ impl RuntimeAdapter for DemoAdapter {
 // ---------------------------------------------------------------------------
 // App
 // ---------------------------------------------------------------------------
+
+/// A parked ctrl+e request: the draft to seed `$EDITOR` with. The main
+/// loop drains it (`take_pending_editor`), suspends the TUI around the
+/// editor, and feeds the result back via `apply_editor_outcome`.
+#[derive(Debug, Clone)]
+pub struct EditorRequest {
+    pub draft: String,
+}
 
 pub struct App {
     pub ui: Rc<RefCell<UiState>>,
@@ -1947,6 +1959,30 @@ impl App {
         std::mem::take(&mut self.ui.borrow_mut().bell_pending)
     }
 
+    /// Drain a parked ctrl+e external-editor request (main loop).
+    pub fn take_pending_editor(&self) -> Option<EditorRequest> {
+        self.ui.borrow_mut().pending_editor.take()
+    }
+
+    /// Map a compose outcome onto the composer: success replaces the draft;
+    /// every other outcome leaves it and shows a notice (donor parity).
+    pub fn apply_editor_outcome(&mut self, outcome: crate::kernel::external_editor::EditorOutcome) {
+        use crate::kernel::external_editor::EditorOutcome;
+        let mut ui = self.ui.borrow_mut();
+        match outcome {
+            EditorOutcome::Ok(text) => ui.composer.apply_editor_result(&text),
+            EditorOutcome::NoEditor => {
+                ui.show_notice("set $VISUAL or $EDITOR to compose externally", None)
+            }
+            EditorOutcome::Empty => {
+                ui.show_notice("editor left the draft empty · unchanged", None)
+            }
+            EditorOutcome::ExitError(detail) | EditorOutcome::SpawnError(detail) => {
+                ui.show_notice(&format!("editor · {detail}"), None)
+            }
+        }
+    }
+
     fn drain_composer_messages(&mut self) {
         let messages = { self.ui.borrow_mut().composer.drain_messages() };
         for message in messages {
@@ -1987,6 +2023,14 @@ impl App {
                     }
                 }
                 ComposerMessage::CycleModeRequested => self.action_cycle_mode_impl(),
+                ComposerMessage::OpenExternalEditor => {
+                    // Park the compose request for the main loop, which owns
+                    // the terminal teardown/rebuild around the $EDITOR subprocess
+                    // (the ratatui analogue of Python's App.suspend). Seeding the
+                    // editor with the visible draft keeps paste stubs valid.
+                    let draft = self.ui.borrow().composer.editor_seed();
+                    self.ui.borrow_mut().pending_editor = Some(EditorRequest { draft });
+                }
                 ComposerMessage::PasteImage => {
                     // kernel/clipboard is an unported unit — honest no-image.
                     self.ui
