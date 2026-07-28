@@ -232,7 +232,7 @@ const IDLE: ContextSet = ContextSet::of(&[Context::Idle]);
 const IDLE_RUNNING: ContextSet = ContextSet::of(&[Context::Idle, Context::Running]);
 
 /// The one table (Python `KEYMAP`), in the exact source order.
-pub const KEYMAP: [Binding; 44] = [
+pub const KEYMAP: [Binding; 45] = [
     // Submission / steering / queueing (spec §5).
     b("submit", &["enter"], "enter", IDLE),
     b("steer", &["enter"], "enter", RUNNING),
@@ -244,6 +244,10 @@ pub const KEYMAP: [Binding; 44] = [
     // Mode & permission cycles (independent controls, ADR-0005 amendment).
     b("cycle_mode", &["shift+tab"], "shift+tab", NO_APPROVAL),
     b("cycle_permission", &["ctrl+p"], "ctrl-p", NO_APPROVAL),
+    // Reasoning-effort tier cycle (HGT: donor variant.cycle; the donor chord
+    // ctrl+t is taken by toggle_lanes). ctrl+e is free in the table and
+    // mnemonic for effort; advances one tier in the ring (xhigh wraps to none).
+    b("cycle_effort", &["ctrl+e"], "ctrl-e effort", NO_APPROVAL),
     // Panels / pickers.
     b("toggle_lanes", &["ctrl+t"], "ctrl-t", NO_APPROVAL),
     b("cycle_tail", &["ctrl+o"], "ctrl-o", NO_APPROVAL),
@@ -433,6 +437,7 @@ mod tests {
             by_action.entry(binding.action).or_default().push(binding);
         }
         assert_eq!(by_action["cycle_mode"][0].keys, ["shift+tab"]);
+        assert_eq!(by_action["cycle_effort"][0].keys, ["ctrl+e"]);
         assert_eq!(by_action["toggle_lanes"][0].keys, ["ctrl+t"]);
         assert_eq!(by_action["show_ledger"][0].keys, ["ctrl+l"]);
         assert_eq!(by_action["show_needs_you"][0].keys, ["ctrl+y"]);

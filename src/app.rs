@@ -181,6 +181,10 @@ pub struct UiState {
     pub bundle: String,
     pub model_name: String,
     pub session_short: String,
+    /// Reasoning-effort tier for the footer indicator (HGT effort cycle);
+    /// `None` = unset/default -> the footer omits the segment. Updated from
+    /// the `effort.state` serve echoes back after an `effort.cycle`.
+    pub effort: Option<String>,
     // -- cross-callback flags the App settles after each event ------------
     /// `lanes_changed` fired — the App re-feeds the lanes panel.
     pub lanes_dirty: bool,
@@ -271,6 +275,7 @@ impl UiState {
             bundle: String::new(),
             model_name: String::new(),
             session_short: String::new(),
+            effort: None,
             lanes_dirty: false,
             pending_deferrals: Vec::new(),
             turn_queues_pending: false,
@@ -974,6 +979,25 @@ impl App {
                         .show_notice(&format!("turn failed · {error}"), None);
                 }
             }
+            WireEvent::EffortState {
+                effort, ok, detail, ..
+            } => {
+                // The echoed post-op tier IS the change notification (serve is
+                // single-client). Repaint the footer indicator; mutating ops
+                // (set/cycle) also carry ok/detail, so surface the same notice
+                // the in-process /effort shows. A failed set echoes the
+                // unchanged tier with ok:false + the error detail.
+                let mut ui = self.ui.borrow_mut();
+                ui.effort = effort;
+                if let Some(detail) = detail {
+                    let notice = if ok == Some(true) {
+                        format!("effort · {detail}")
+                    } else {
+                        detail
+                    };
+                    ui.show_notice(&notice, None);
+                }
+            }
             WireEvent::Event(event) => {
                 // Demo esc-interrupt: the cancelled close-out precedes its
                 // `prompt_complete` on the wire — copy the runtime's
@@ -1378,6 +1402,10 @@ impl App {
                 let mut ui = self.ui.borrow_mut();
                 let trust = ui.mode.trust_str;
                 ui.show_notice(&format!("trust · {trust} · edit via /permissions"), None);
+                return;
+            }
+            "ctrl+e" => {
+                self.cycle_effort();
                 return;
             }
             "ctrl+t" => {
@@ -2247,6 +2275,13 @@ impl App {
         self.ui.borrow_mut().set_mode_by_id(next.id.as_str(), true);
     }
 
+    /// ctrl+e: advance the reasoning-effort tier one step. Pure protocol
+    /// client — send `effort.cycle` over the wire; serve advances the ring
+    /// and echoes `effort.state`, which repaints the footer indicator.
+    fn cycle_effort(&mut self) {
+        self.adapter.borrow_mut().cycle_effort();
+    }
+
     fn toggle_lanes(&mut self) {
         let open = self.ui.borrow().lanes_panel.display();
         if open {
@@ -2683,6 +2718,7 @@ impl App {
             bundle: ui.bundle.clone(),
             model,
             session_short: ui.session_short.clone(),
+            effort: ui.effort.clone(),
             cost: self.reducer.live_session_cost(),
             cost_estimated: self.reducer.live_cost_estimated(),
             shipped: self.reducer.ledger.last_shipped(),

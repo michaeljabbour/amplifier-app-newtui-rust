@@ -246,6 +246,13 @@ pub trait RuntimeAdapter {
         let _ = (decision_id, answer);
     }
 
+    /// Advance the reasoning-effort tier one step (the `effort.cycle` wire op).
+    /// Default no-op \u2014 the base/demo adapters have no serve behind them; only
+    /// the protocol adapter forwards, and serve echoes the new `effort.state`
+    /// the app renders. (The Python client cycles in-process instead; this
+    /// client is a pure protocol client, so the op crosses the wire.)
+    fn cycle_effort(&mut self) {}
+
     // -- persistent prompt history (cross-session ↑ recall) ------------------
     // The store is keyed per working directory (ADR-0007: the adapter seam
     // owns filesystem/session access). The base and demo adapters have no
@@ -864,6 +871,15 @@ impl RuntimeAdapter for ClientRuntimeAdapter {
     fn decide(&mut self, decision_id: &str, answer: &str) {
         if self.started {
             self.runtime.decide(decision_id, answer);
+        }
+    }
+
+    /// Wire delivery for the reasoning-effort cycle (`effort.cycle` op): serve
+    /// advances the canonical ring and echoes `effort.state`, which the app
+    /// renders in the footer. Silent before boot, like `submit`.
+    fn cycle_effort(&mut self) {
+        if self.started {
+            self.runtime.cycle_effort();
         }
     }
 
@@ -1500,6 +1516,9 @@ mod tests {
         fn interrupt(&mut self) {
             self.calls.borrow_mut().push("interrupt".to_string());
         }
+        fn cycle_effort(&mut self) {
+            self.calls.borrow_mut().push("cycle_effort".to_string());
+        }
     }
 
     fn client() -> (ClientRuntimeAdapter, Rc<RefCell<Vec<String>>>) {
@@ -1608,6 +1627,7 @@ mod tests {
         adapter.steer("focus on the parser");
         adapter.answer_approval("t1", "Allow once");
         assert!(adapter.interrupt()); // dispatched over the wire
+        adapter.cycle_effort(); // ctrl+e: effort.cycle crosses the wire once live
                                       // finish_turn_queues parity: the queued next-turn message the app
                                       // drains at prompt_complete goes over the wire as a plain submit.
         adapter.submit_queued("queued follow-up");
@@ -1618,9 +1638,19 @@ mod tests {
                 "steer:focus on the parser".to_string(),
                 "approve:t1:Allow once".to_string(),
                 "interrupt".to_string(),
+                "cycle_effort".to_string(),
                 "submit:queued follow-up".to_string(),
             ]
         );
+    }
+
+    // Pre-boot the effort cycle is silent, like submit/steer (the `_run_op`
+    // `_runtime is None` guard): nothing reaches the wrapped runtime.
+    #[test]
+    fn test_cycle_effort_is_silent_before_boot() {
+        let (mut adapter, calls) = client();
+        adapter.cycle_effort();
+        assert!(calls.borrow().is_empty());
     }
 
     // Pins RealRuntimeAdapter.deferred_decision (runtime_adapter.py):

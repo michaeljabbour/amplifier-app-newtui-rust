@@ -43,6 +43,18 @@ pub enum WireEvent {
     /// (`_run_turn`, which also carries `session_id`). Dropping these left
     /// the splash hanging forever on a dead backend.
     Error { error: String, error_type: String },
+    /// The reasoning-effort tier (`effort.state`) serve echoes after any
+    /// `effort.*` op \u2014 the change notification itself (serve is single-client,
+    /// so the post-op state is authoritative). `levels` is the canonical ring
+    /// the client cycles through; `ok`/`detail` ride along only for mutating
+    /// ops (set/cycle), letting the client surface the same notice the
+    /// in-process `/effort` command shows.
+    EffortState {
+        effort: Option<String>,
+        levels: Vec<String>,
+        ok: Option<bool>,
+        detail: Option<String>,
+    },
 }
 
 /// Decode one backend stdout line into a [`WireEvent`] (or `None` to ignore).
@@ -79,6 +91,20 @@ pub fn decode_wire(line: &str) -> Option<WireEvent> {
             error: v["error"].as_str().unwrap_or("").to_string(),
             error_type: v["error_type"].as_str().unwrap_or("").to_string(),
         }),
+        "effort.state" => Some(WireEvent::EffortState {
+            effort: v["effort"].as_str().map(str::to_string),
+            levels: v["levels"]
+                .as_array()
+                .map(|levels| {
+                    levels
+                        .iter()
+                        .filter_map(|level| level.as_str().map(str::to_string))
+                        .collect()
+                })
+                .unwrap_or_default(),
+            ok: v["ok"].as_bool(),
+            detail: v["detail"].as_str().map(str::to_string),
+        }),
         // turn.completed is lifecycle, not transcript.
         _ => None,
     }
@@ -109,6 +135,13 @@ pub fn decide(decision_id: &str, answer: &str) -> Value {
 }
 pub fn interrupt() -> Value {
     json!({ "op": "interrupt" })
+}
+/// Advance the reasoning-effort tier one step server-side (the donor's
+/// `variant.cycle`, re-expressed as `effort.cycle`): `kernel/serve.py` advances
+/// the canonical ring (xhigh wraps to none) and echoes the post-op
+/// `effort.state`, which IS the change notification the client renders.
+pub fn effort_cycle() -> Value {
+    json!({ "op": "effort.cycle" })
 }
 
 #[cfg(test)]
