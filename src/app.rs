@@ -64,6 +64,7 @@ use crate::ui::approval_bar::{ApprovalBar, ApprovalMsg, KeyOutcome, DEFAULT_OPTI
 use crate::ui::chrome::{TitleBar, TitleChanged};
 use crate::ui::command_context::{AppCommandContext, CommandHost};
 use crate::ui::composer::{Composer, ComposerMessage};
+use crate::ui::history_recall::{suggestion_from_entries, HistoryRecallStrip};
 use crate::ui::config_admin::{self, ConfigAdminHost};
 use crate::ui::demo_wiring::{
     DemoWiring, DEMO_BANNER, DEMO_BUNDLE, DEMO_MODEL, DEMO_SESSION_SHORT,
@@ -161,6 +162,7 @@ pub struct UiState {
     pub plan_items: Vec<TodoItem>,
     pub queued_strip: QueuedStrip,
     pub file_mentions: FileMentionStrip,
+    pub history_recall: HistoryRecallStrip,
     pub rewind: RewindStrip,
     pub palette: PaletteStrip<CommandSpec>,
     pub composer: Composer,
@@ -252,6 +254,7 @@ impl UiState {
             plan_items: Vec::new(),
             queued_strip: QueuedStrip::new(),
             file_mentions: FileMentionStrip::new(),
+            history_recall: HistoryRecallStrip::new(),
             rewind: RewindStrip::new(),
             palette: PaletteStrip::new(specs),
             composer,
@@ -989,6 +992,18 @@ impl App {
                 self.consume_steer_on_wire_narration(&event);
                 self.reducer.handle(&event);
                 self.settle_after_event();
+            }
+            WireEvent::HistoryList { prefix, entries } => {
+                // serve's frecency-ranked reply for the recall ghost. Apply
+                // it only if it still matches the current draft (a stale
+                // reply for an old prefix is dropped), then install/clear
+                // the ghost on both the composer (accept handle) and strip.
+                let suggestion = suggestion_from_entries(&prefix, &entries);
+                let mut ui = self.ui.borrow_mut();
+                if ui.composer.text() == prefix {
+                    ui.composer.set_suggestion(suggestion.clone());
+                    ui.history_recall.show(suggestion);
+                }
             }
         }
     }
@@ -1947,6 +1962,21 @@ impl App {
         std::mem::take(&mut self.ui.borrow_mut().bell_pending)
     }
 
+    /// Frecency recall (the non-chord ghost): `Some(prefix)` asks serve for
+    /// the ranked completion via `history.query`; `None` hides the ghost.
+    /// The scripted demo runtime no-ops `query_history`, so the ghost is a
+    /// serve-only surface -- the composer up-ring is untouched either way.
+    fn on_history_recall(&mut self, prefix: Option<String>) {
+        match prefix {
+            Some(prefix) => self.adapter.borrow_mut().query_history(&prefix, 5),
+            None => {
+                let mut ui = self.ui.borrow_mut();
+                ui.composer.set_suggestion(None);
+                ui.history_recall.show(None);
+            }
+        }
+    }
+
     fn drain_composer_messages(&mut self) {
         let messages = { self.ui.borrow_mut().composer.drain_messages() };
         for message in messages {
@@ -1987,6 +2017,7 @@ impl App {
                     }
                 }
                 ComposerMessage::CycleModeRequested => self.action_cycle_mode_impl(),
+                ComposerMessage::HistoryRecall(prefix) => self.on_history_recall(prefix),
                 ComposerMessage::PasteImage => {
                     // kernel/clipboard is an unported unit — honest no-image.
                     self.ui

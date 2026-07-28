@@ -109,6 +109,9 @@ impl Runtime for CoreClientRuntime {
     fn interrupt(&mut self) {
         self.send(protocol::interrupt());
     }
+    fn query_history(&mut self, prefix: &str, limit: usize) {
+        self.send(protocol::history_query(prefix, limit));
+    }
 }
 
 #[cfg(test)]
