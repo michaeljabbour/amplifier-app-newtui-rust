@@ -164,6 +164,45 @@ def run_auto_turn(prompt: str) -> str:
     return response
 
 
+def run_question_turn(prompt: str) -> str:
+    """A turn where the host-provided `question` tool pauses to ask the USER a
+    structured multiple-choice question (donor re-expression): options carry
+    per-choice DESCRIPTIONS, `multiple` allows multi-select, and `custom` offers
+    a free-text answer. It rides the SAME level="decision" needs-you
+    notification the governance defer uses -- no new protocol op -- so the Rust
+    client renders + answers it through the existing decision path."""
+    event("prompt_submit", prompt=prompt, mode="chat")
+    time.sleep(DELAY)
+    question = "Which merge strategy should I use for this PR?"
+    event(
+        "notification",
+        message=f"decision deferred to queue · {question}",
+        level="decision",
+        source="needs_you",
+        decision_id="decision-q1",
+        question=question,
+        reason="merge-strategy",  # the question tool's short `header`
+        choices=["Squash", "Rebase", "Merge commit"],
+        descriptions=[
+            "Combine all commits into one clean commit",
+            "Replay commits onto main, preserving history",
+            "Keep every commit and add a merge commit",
+        ],
+        multiple=True,
+        custom=True,
+        highlight="",
+        action="",
+    )
+    time.sleep(DELAY)
+    response = "Asked you to pick a merge strategy; waiting on your answer in the decision queue."
+    event("stream_block_start", block_type="text")
+    event("stream_block_delta", text=response)
+    event("stream_block_end")
+    usage_event("ev-usage-question", input_tokens=300, output_tokens=40)
+    event("prompt_complete", response=response, files_changed=0, diffstat="")
+    return response
+
+
 def run_followup_turn(prompt: str) -> str:
     """The turn after a `decision` op: its first step boundary injects the
     answered decisions, exactly as the StepBoundaryBridge consumes
@@ -288,6 +327,8 @@ def main() -> None:
             text = str(op.get("text", ""))
             if "diagnostics" in text:
                 response = run_auto_turn(text)
+            elif "ask" in text:
+                response = run_question_turn(text)
             elif "continue" in text:
                 response = run_followup_turn(text)
             else:

@@ -25,8 +25,12 @@
 //! [`NeedsYouList::activate_row`]) and dispatches the returned
 //! [`DecisionTaken`].
 
-use crate::model::blocks::{NeedsYouBlock, NeedsYouChoice, NeedsYouEntry, Segment, StyleToken};
+use crate::model::blocks::{
+    NeedsYouBlock, NeedsYouChoice, NeedsYouEntry, Segment, StyleToken, GLYPH_CHECKBOX_CHECKED,
+    GLYPH_CHECKBOX_EMPTY,
+};
 use ratatui::text::Span;
+use std::collections::{HashMap, HashSet};
 
 /// Terminal cell width of `s` (Python: `rich.cells.cell_len`).
 fn cell_len(s: &str) -> usize {
@@ -51,6 +55,47 @@ pub fn decision_number_text(number: usize) -> String {
 /// Inline chip text: `[<label>]` e.g. `[yes · push to fork]`.
 pub fn chip_text(choice: &NeedsYouChoice) -> String {
     format!("[{}]", choice.label)
+}
+
+/// Multi-select chip: `[✓ label]` when picked, `[☐ label]` otherwise
+/// (donor question.tsx checkbox affordance).
+pub fn multi_chip_text(choice: &NeedsYouChoice, selected: bool) -> String {
+    let box_ = if selected {
+        GLYPH_CHECKBOX_CHECKED
+    } else {
+        GLYPH_CHECKBOX_EMPTY
+    };
+    format!("[{box_} {}]", choice.label)
+}
+
+/// Donor multi-select prompt suffix appended to the question.
+pub fn select_all_hint() -> &'static str {
+    " (select all that apply)"
+}
+
+/// The multi-select finalize chip: `[submit N]` (`[submit]` at 0).
+pub fn submit_chip_text(count: usize) -> String {
+    if count > 0 {
+        format!("[submit {count}]")
+    } else {
+        "[submit]".to_string()
+    }
+}
+
+/// The free-text affordance line (donor "Type your own answer").
+pub fn custom_answer_line() -> &'static str {
+    "      + type your own answer"
+}
+
+/// One dim per-option help line: `      <label> · <description>`.
+pub fn option_description_line(choice: &NeedsYouChoice) -> String {
+    format!("      {} · {}", choice.label, choice.description)
+}
+
+/// The submitted multi-select answer: labels comma-joined (matches the
+/// backend `question` tool's `format_output` for multi-select).
+pub fn multi_answer(labels: &[String]) -> String {
+    labels.join(", ")
 }
 
 /// Narration logged when a decision is acted on: `Applying decision: …`.
@@ -129,6 +174,12 @@ pub fn decision_text_segments(entry: &NeedsYouEntry, number: usize) -> Vec<Segme
     } else {
         segments.push(Segment::new(question));
     }
+    if entry.multiple {
+        segments.push(Segment {
+            style_token: StyleToken::Dim,
+            ..Segment::new(select_all_hint())
+        });
+    }
     segments
 }
 
@@ -137,12 +188,25 @@ pub fn decision_text_segments(entry: &NeedsYouEntry, number: usize) -> Vec<Segme
 /// `_DecisionRow._update_wrap`'s arithmetic.
 pub fn decision_row_needed_width(entry: &NeedsYouEntry, number: usize) -> usize {
     let mut needed = cell_len(&decision_number_text(number)) + cell_len(&entry.question);
+    if entry.multiple {
+        needed += cell_len(select_all_hint());
+    }
     // each chip carries ``margin-left: 2``
     needed += entry
         .choices
         .iter()
-        .map(|choice| cell_len(&chip_text(choice)) + 2)
+        .map(|choice| {
+            let text = if entry.multiple {
+                multi_chip_text(choice, false)
+            } else {
+                chip_text(choice)
+            };
+            cell_len(&text) + 2
+        })
         .sum::<usize>();
+    if entry.multiple {
+        needed += cell_len(&submit_chip_text(0)) + 2; // the finalize chip
+    }
     needed
 }
 
@@ -202,11 +266,64 @@ impl DecisionTaken {
 #[derive(Clone, Debug, Default)]
 pub struct NeedsYouList {
     block: Option<NeedsYouBlock>,
+    /// Per-decision multi-select picks (option indices toggled on but not yet
+    /// submitted). Empty for single-select decisions.
+    selected: HashMap<String, HashSet<usize>>,
 }
 
 impl NeedsYouList {
     pub fn new(block: Option<NeedsYouBlock>) -> Self {
-        Self { block }
+        Self {
+            block,
+            selected: HashMap::new(),
+        }
+    }
+
+    /// Whether option `index` of `decision_id` is currently toggled on.
+    pub fn is_selected(&self, decision_id: &str, index: usize) -> bool {
+        self.selected
+            .get(decision_id)
+            .is_some_and(|set| set.contains(&index))
+    }
+
+    /// Flip a multi-select choice in/out of the pending selection (no-op for a
+    /// single-select decision or an out-of-range index).
+    pub fn toggle_choice(&mut self, decision_id: &str, index: usize) {
+        let is_multi = self
+            .entry(decision_id)
+            .is_some_and(|e| e.multiple && index < e.choices.len());
+        if !is_multi {
+            return;
+        }
+        let set = self.selected.entry(decision_id.to_string()).or_default();
+        if !set.insert(index) {
+            set.remove(&index);
+        }
+    }
+
+    /// The labels currently toggled on for `decision_id`, in option order.
+    pub fn selected_labels(&self, decision_id: &str) -> Vec<String> {
+        let entry = match self.entry(decision_id) {
+            Some(entry) => entry,
+            None => return Vec::new(),
+        };
+        entry
+            .choices
+            .iter()
+            .enumerate()
+            .filter(|(i, _)| self.is_selected(decision_id, *i))
+            .map(|(_, choice)| choice.label.clone())
+            .collect()
+    }
+
+    /// Finalize a multi-select decision as one comma-joined answer (`None`
+    /// when nothing is picked -- the donor requires an explicit pick+submit).
+    pub fn submit_selection(&self, decision_id: &str) -> Option<DecisionTaken> {
+        let labels = self.selected_labels(decision_id);
+        if labels.is_empty() {
+            return None;
+        }
+        Some(DecisionTaken::new(decision_id, multi_answer(&labels)))
     }
 
     pub fn block(&self) -> Option<&NeedsYouBlock> {
@@ -287,7 +404,31 @@ impl NeedsYouList {
         let mut lines = vec![(header_segments(block.items.len()), LineTarget::None)];
         for (number, entry) in block.items.iter().enumerate().map(|(i, e)| (i + 1, e)) {
             let mut line = decision_text_segments(entry, number);
-            if decision_row_wraps(entry, number, width) {
+            if entry.multiple {
+                // Multi-select: checkbox chips (✓/☐ by selection) + a finalize
+                // chip. Presentational in the hit map -- toggling/submitting go
+                // through the selection-state API (toggle_choice/submit_selection),
+                // the donor's "pick then submit" flow, not a stray single answer.
+                for (i, choice) in entry.choices.iter().enumerate() {
+                    line.push(Segment::new("  "));
+                    line.push(Segment {
+                        style_token: StyleToken::Green,
+                        bg_token: Some(StyleToken::BgTab),
+                        ..Segment::new(multi_chip_text(choice, self.is_selected(&entry.decision_id, i)))
+                    });
+                }
+                let count = self
+                    .selected
+                    .get(&entry.decision_id)
+                    .map_or(0, |set| set.len());
+                line.push(Segment::new("  "));
+                line.push(Segment {
+                    style_token: StyleToken::Orange,
+                    bg_token: Some(StyleToken::BgTab),
+                    ..Segment::new(submit_chip_text(count))
+                });
+                lines.push((line, LineTarget::None));
+            } else if decision_row_wraps(entry, number, width) {
                 lines.push((
                     line,
                     LineTarget::Row {
@@ -322,6 +463,28 @@ impl NeedsYouList {
                         decision_id: entry.decision_id.clone(),
                         chips,
                     },
+                ));
+            }
+            // Per-option help (donor renders opt.description under each option).
+            for choice in &entry.choices {
+                if !choice.description.is_empty() {
+                    lines.push((
+                        vec![Segment {
+                            style_token: StyleToken::Dim,
+                            ..Segment::new(option_description_line(choice))
+                        }],
+                        LineTarget::None,
+                    ));
+                }
+            }
+            if entry.custom {
+                // Donor "Type your own answer" -> free-text affordance line.
+                lines.push((
+                    vec![Segment {
+                        style_token: StyleToken::Dimmer,
+                        ..Segment::new(custom_answer_line())
+                    }],
+                    LineTarget::None,
                 ));
             }
             if !entry.reason.is_empty() {
@@ -592,5 +755,83 @@ mod tests {
         assert!(widget.render_lines(80).is_empty());
         let empty = NeedsYouList::new(Some(NeedsYouBlock::new("b1", Vec::new())));
         assert!(empty.render_lines(80).is_empty());
+    }
+
+    // -- question-tool client UX (descriptions / multi-select / custom) -------
+
+    /// A donor `question`-tool decision: multi-select + per-option
+    /// descriptions + a free-text ("custom") affordance.
+    fn question_block() -> NeedsYouBlock {
+        NeedsYouBlock::new(
+            "bq",
+            vec![NeedsYouEntry {
+                choices: vec![
+                    NeedsYouChoice::new("Squash", "Squash")
+                        .with_description("Combine into one commit"),
+                    NeedsYouChoice::new("Rebase", "Rebase").with_description("Replay onto main"),
+                ],
+                multiple: true,
+                custom: true,
+                ..NeedsYouEntry::new("decision-q1", "Which merge strategy?")
+            }],
+        )
+    }
+
+    #[test]
+    fn question_render_shows_descriptions_checkbox_selectall_and_custom() {
+        let widget = NeedsYouList::new(Some(question_block()));
+        let rendered: Vec<String> = widget
+            .render_lines(200)
+            .iter()
+            .map(|line| plain(line))
+            .collect();
+        let joined = rendered.join("\n");
+        assert!(joined.contains("(select all that apply)"), "no multi hint: {joined}");
+        assert!(joined.contains("[☐ Squash]"), "no checkbox chip: {joined}");
+        assert!(joined.contains("[☐ Rebase]"));
+        assert!(joined.contains("[submit]"), "no submit chip: {joined}");
+        assert!(rendered.iter().any(|l| l == "      Squash · Combine into one commit"));
+        assert!(rendered.iter().any(|l| l == "      Rebase · Replay onto main"));
+        assert!(rendered.iter().any(|l| l == "      + type your own answer"));
+    }
+
+    #[test]
+    fn question_multi_chips_are_not_single_answer_targets() {
+        // A multi-select chip must NOT answer on click with a single label --
+        // the row is presentational; toggling/submit go through the state API.
+        let widget = NeedsYouList::new(Some(question_block()));
+        assert_eq!(widget.hit(200, 1, 40), None);
+    }
+
+    #[test]
+    fn question_toggle_then_submit_is_comma_joined() {
+        let mut widget = NeedsYouList::new(Some(question_block()));
+        widget.toggle_choice("decision-q1", 0);
+        widget.toggle_choice("decision-q1", 1);
+        widget.toggle_choice("decision-q1", 0); // toggle off again
+        assert_eq!(widget.selected_labels("decision-q1"), vec!["Rebase".to_string()]);
+        widget.toggle_choice("decision-q1", 0);
+        assert_eq!(
+            widget.selected_labels("decision-q1"),
+            vec!["Squash".to_string(), "Rebase".to_string()]
+        );
+        assert_eq!(
+            widget.submit_selection("decision-q1"),
+            Some(DecisionTaken::new("decision-q1", "Squash, Rebase"))
+        );
+        // The submit chip reflects the live pick count.
+        let joined = widget
+            .render_lines(200)
+            .iter()
+            .map(|l| plain(l))
+            .collect::<Vec<_>>()
+            .join("\n");
+        assert!(joined.contains("[submit 2]"), "count not reflected: {joined}");
+    }
+
+    #[test]
+    fn question_submit_with_nothing_picked_is_none() {
+        let widget = NeedsYouList::new(Some(question_block()));
+        assert_eq!(widget.submit_selection("decision-q1"), None);
     }
 }

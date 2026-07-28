@@ -1234,6 +1234,11 @@ impl App {
                     .iter()
                     .any(|item| item.decision_id == decision_id);
             if !parked {
+                // Question-tool detail (descriptions/multi/custom) rides the
+                // SAME additive Notification -- capture before the tuple move.
+                let descriptions = detail.descriptions.clone();
+                let multiple = detail.multiple;
+                let custom = detail.custom;
                 let (question, reason, choices, highlight, action) = if detail.question.is_empty() {
                     // Legacy/scripted deferral: derive through the adapter.
                     self.adapter
@@ -1256,6 +1261,9 @@ impl App {
                     &reason,
                     DeferOptions {
                         choices,
+                        descriptions,
+                        multiple,
+                        custom,
                         highlight,
                         action,
                         decision_id: decision_id.clone(),

@@ -611,6 +611,12 @@ pub struct DeferralDetail {
     /// The governance escalation / classifier denial reason (the WHY).
     pub reason: String,
     pub choices: Vec<String>,
+    /// Per-choice option help, aligned to `choices` (question tool).
+    pub descriptions: Vec<String>,
+    /// Question tool: multi-select (answer is comma-joined labels).
+    pub multiple: bool,
+    /// Question tool: a free-text answer is offered ("type your own").
+    pub custom: bool,
     pub highlight: String,
     /// The denied action this decision defers (raw command text).
     pub action: String,
@@ -622,6 +628,9 @@ impl DeferralDetail {
             question: event.question.clone(),
             reason: event.reason.clone(),
             choices: event.choices.clone(),
+            descriptions: event.descriptions.clone(),
+            multiple: event.multiple,
+            custom: event.custom,
             highlight: event.highlight.clone(),
             action: event.action.clone(),
         }

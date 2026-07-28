@@ -524,6 +524,14 @@ ui_event_struct! {
         /// The governance escalation / classifier denial reason (the WHY).
         pub reason: String = String::new(),
         pub choices: Vec<String> = Vec::new(),
+        /// Per-choice option help, aligned to `choices` (the donor `question`
+        /// tool's option `description`s). Empty for governance decisions --
+        /// additive, so old wire still parses (serde default).
+        pub descriptions: Vec<String> = Vec::new(),
+        /// Question tool: multi-select (the answer is comma-joined labels).
+        pub multiple: bool = false,
+        /// Question tool: a free-text answer is allowed (donor `custom`).
+        pub custom: bool = false,
         pub highlight: String = String::new(),
         /// The denied action this decision defers (raw command text).
         pub action: String = String::new(),
