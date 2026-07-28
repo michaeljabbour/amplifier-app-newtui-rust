@@ -210,6 +210,10 @@ const OP_LABEL_MAX: usize = 52;
 const CHANGE_PREVIEW_LINES: usize = 80;
 const CHANGE_DETAIL_LINES: usize = 240;
 const CHANGE_TOOLS: [&str; 3] = ["write_file", "edit_file", "apply_patch"];
+/// The single model-facing Code Mode tool (donor: `CODE_MODE_TOOL = "execute"`).
+const CODE_MODE_TOOL: &str = "execute";
+const CODEMODE_PROGRAM_LINES: usize = 80;
+const CODEMODE_OUTPUT_LINES: usize = 40;
 
 /// Present-tense labels for the compact per-agent activity ticker.
 fn live_tool_verb(tool: &str) -> Option<&'static str> {
@@ -480,6 +484,182 @@ fn blocked_body(raw: &str, reason: &str) -> Vec<String> {
             .map(str::to_string),
     );
     lines
+}
+
+/// The bridged tool-call trace as `(name, status)` pairs.
+///
+/// Tolerant of the honest seam (serve was not modified): reads `tool_calls`
+/// (host `ToolCall`) or `metadata.toolCalls` (donor `CallEntry`), accepting
+/// either a `name` or a `tool` key for the call label.
+fn codemode_trace(result: &Map<String, Value>) -> Vec<(String, String)> {
+    let raw = match result.get("tool_calls") {
+        Some(Value::Array(items)) => Some(items),
+        _ => match result.get("metadata") {
+            Some(Value::Object(meta)) => match meta.get("toolCalls") {
+                Some(Value::Array(items)) => Some(items),
+                _ => None,
+            },
+            _ => None,
+        },
+    };
+    let mut calls: Vec<(String, String)> = Vec::new();
+    if let Some(items) = raw {
+        for item in items {
+            let Value::Object(obj) = item else {
+                continue;
+            };
+            let name = get_truthy_str(obj, &["name", "tool"]).trim().to_string();
+            if name.is_empty() {
+                continue;
+            }
+            let status = {
+                let raw_status = get_str(obj, "status").trim().to_string();
+                if raw_status.is_empty() {
+                    "completed".to_string()
+                } else {
+                    raw_status
+                }
+            };
+            calls.push((name, status));
+        }
+    }
+    calls
+}
+
+/// Whether the program/diagnostic failed (donor: `metadata.error`).
+fn codemode_is_error(result: &Map<String, Value>) -> bool {
+    if matches!(result.get("error"), Some(Value::Bool(true))) {
+        return true;
+    }
+    if matches!(result.get("ok"), Some(Value::Bool(false))) {
+        return true;
+    }
+    let status = get_str(result, "status").to_lowercase();
+    if status == "error" || status == "failed" {
+        return true;
+    }
+    matches!(result.get("diagnostic"), Some(value) if truthy(value))
+}
+
+/// The result body: the rendered `output` string, else the diagnostic message
+/// (+ suggestions), else the JSON-ish program value.
+fn codemode_output(result: &Map<String, Value>) -> String {
+    if let Some(Value::String(out)) = result.get("output") {
+        if !out.trim().is_empty() {
+            return out.clone();
+        }
+    }
+    if let Some(Value::Object(diag)) = result.get("diagnostic") {
+        let mut parts: Vec<String> = Vec::new();
+        let message = get_str(diag, "message").trim().to_string();
+        if !message.is_empty() {
+            parts.push(message);
+        }
+        if let Some(Value::Array(suggestions)) = diag.get("suggestions") {
+            for hint in suggestions {
+                let text = value_text(hint);
+                if !text.trim().is_empty() {
+                    parts.push(text);
+                }
+            }
+        }
+        if !parts.is_empty() {
+            return parts.join("\n");
+        }
+    }
+    match result.get("value") {
+        Some(Value::String(value)) => value.clone(),
+        Some(Value::Null) | None => String::new(),
+        Some(value) => serde_json::to_string_pretty(value).unwrap_or_else(|_| value_text(value)),
+    }
+}
+
+/// Bound a section to `limit` lines, appending a `… N more lines` marker.
+fn codemode_bounded(mut lines: Vec<String>, limit: usize) -> Vec<String> {
+    if lines.len() > limit {
+        let hidden = lines.len() - limit;
+        lines.truncate(limit);
+        lines.push(format!("\u{2026} {hidden} more lines"));
+    }
+    lines
+}
+
+/// One durable, expandable Code Mode `execute` line.
+///
+/// Re-expresses the donor TUI `<Execute>` render for a host [`ToolLine`]: the
+/// collapsed head names Code Mode and the bridged tool-call count; the
+/// expandable body shows the program source, the `\u{21b3}` bridged trace (with
+/// a failed-call marker), and the result/diagnostics. Pure: no host, no I/O —
+/// behaviorally testable in isolation (mirrors Python `codemode_execute_block`).
+pub fn codemode_execute_block(
+    tool_input: &Map<String, Value>,
+    result: &Map<String, Value>,
+    block_id: impl Into<String>,
+    tool_call_ids: Vec<String>,
+    expanded: bool,
+) -> ToolLine {
+    let program = get_str(tool_input, "code");
+    let calls = codemode_trace(result);
+    let error = codemode_is_error(result);
+    let output = codemode_output(result);
+
+    let count = calls.len();
+    let call_label = if count == 0 {
+        "no tool calls".to_string()
+    } else {
+        format!("{count} tool call{}", if count != 1 { "s" } else { "" })
+    };
+    let mut summary = format!("Code Mode \u{b7} execute \u{b7} {call_label}");
+    if error {
+        summary = format!("{summary} \u{b7} failed");
+    }
+
+    let mut body: Vec<String> = Vec::new();
+    if !program.trim().is_empty() {
+        body.push("program".to_string());
+        let bounded = codemode_bounded(
+            program.lines().map(str::to_string).collect(),
+            CODEMODE_PROGRAM_LINES,
+        );
+        body.extend(bounded.into_iter().map(|line| format!("  {line}")));
+    }
+    if !calls.is_empty() {
+        if !body.is_empty() {
+            body.push(String::new());
+        }
+        body.push("tool calls".to_string());
+        for (name, status) in &calls {
+            let suffix = if status == "completed" {
+                String::new()
+            } else {
+                format!(" \u{b7} {status}")
+            };
+            body.push(format!("  \u{21b3} {name}{suffix}"));
+        }
+    }
+    if !output.trim().is_empty() {
+        if !body.is_empty() {
+            body.push(String::new());
+        }
+        body.push("result".to_string());
+        let bounded = codemode_bounded(
+            output.lines().map(str::to_string).collect(),
+            CODEMODE_OUTPUT_LINES,
+        );
+        body.extend(bounded.into_iter().map(|line| format!("  {line}")));
+    }
+
+    ToolLine {
+        body,
+        expanded,
+        status: if error {
+            ToolLineStatus::Failed
+        } else {
+            ToolLineStatus::Completed
+        },
+        tool_call_ids,
+        ..ToolLine::new(block_id, summary)
+    }
 }
 
 fn digest_summary(counts: &[(VerbNoun, usize)]) -> String {
@@ -2260,6 +2440,25 @@ impl<H: ReducerHost> TranscriptReducer<H> {
             get_str(&tool_input, "command")
         };
         let tool = info.tool.clone();
+        if tool == CODE_MODE_TOOL {
+            // Code Mode replaces many round-trips with one program; render the
+            // program + bridged trace + result as its own durable block instead
+            // of folding an opaque `used execute` into the burst digest.
+            let id = self.lane.ids_mut().next_id();
+            let tool_call_ids = if event.tool_call_id.is_empty() {
+                Vec::new()
+            } else {
+                vec![event.tool_call_id.clone()]
+            };
+            let block =
+                codemode_execute_block(&tool_input, &event.result, id, tool_call_ids, false);
+            self.append_content(block.into());
+            if let Some(turn) = self.turn.as_mut() {
+                Self::settle_activity(turn, &op_label(&tool, &tool_input));
+            }
+            self.update_working();
+            return;
+        }
         let status = get_str(&event.result, "status");
         if status == "denied" {
             // A denial is load-bearing: it always gets its own durable ⊘
@@ -3317,6 +3516,228 @@ mod tests {
             block: obj(block),
             ..ev::ContentBlockEnd::default()
         })
+    }
+
+    // -- code mode (execute) render: behavioral parity with the Python suite --
+
+    fn codemode_lines(reducer: &TranscriptReducer<FakeHost>) -> Vec<ToolLine> {
+        reducer
+            .host()
+            .blocks
+            .iter()
+            .filter_map(|b| match b {
+                TranscriptBlock::ToolLine(t) => Some(t.clone()),
+                _ => None,
+            })
+            .filter(|t| t.summary.contains("Code Mode"))
+            .collect()
+    }
+
+    const CODEMODE_PROGRAM: &str = "totals = []\nfor path in tools.read.list_files({}):\n    totals.append(path)\nreturn totals";
+
+    #[test]
+    fn codemode_execute_block_surfaces_program_trace_and_result() {
+        let block = codemode_execute_block(
+            &obj(json!({ "code": CODEMODE_PROGRAM })),
+            &obj(json!({
+                "output": "scanned 2 files",
+                "status": "completed",
+                "tool_calls": [
+                    { "name": "read.list_files", "status": "completed" },
+                    { "name": "read.read_file", "status": "completed" },
+                ],
+            })),
+            "b1",
+            Vec::new(),
+            false,
+        );
+        let body = block.body.join("\n");
+        assert_eq!(block.summary, "Code Mode \u{b7} execute \u{b7} 2 tool calls");
+        assert_eq!(block.status, ToolLineStatus::Completed);
+        assert!(body.contains("program"));
+        assert!(body.contains("for path in tools.read.list_files({}):"));
+        assert!(body.contains("return totals"));
+        assert!(body.contains("\u{21b3} read.list_files"));
+        assert!(body.contains("\u{21b3} read.read_file"));
+        assert!(body.contains("result"));
+        assert!(body.contains("scanned 2 files"));
+    }
+
+    #[test]
+    fn codemode_execute_block_flags_failed_child_call() {
+        let block = codemode_execute_block(
+            &obj(json!({ "code": "return 1" })),
+            &obj(json!({
+                "output": "ok",
+                "tool_calls": [
+                    { "name": "read.read_file", "status": "completed" },
+                    { "name": "write.write_file", "status": "error" },
+                ],
+            })),
+            "b1",
+            Vec::new(),
+            false,
+        );
+        let body = block.body.join("\n");
+        assert!(body.contains("\u{21b3} write.write_file \u{b7} error"));
+        // a completed call carries no status suffix
+        assert!(block.body.iter().any(|l| l == "  \u{21b3} read.read_file"));
+    }
+
+    #[test]
+    fn codemode_execute_block_singular_call_label() {
+        let block = codemode_execute_block(
+            &obj(json!({ "code": "return 1" })),
+            &obj(json!({ "tool_calls": [{ "name": "read.read_file", "status": "completed" }] })),
+            "b1",
+            Vec::new(),
+            false,
+        );
+        assert_eq!(block.summary, "Code Mode \u{b7} execute \u{b7} 1 tool call");
+    }
+
+    #[test]
+    fn codemode_execute_block_renders_diagnostic_failure() {
+        let block = codemode_execute_block(
+            &obj(json!({ "code": "import os" })),
+            &obj(json!({
+                "ok": false,
+                "error": true,
+                "diagnostic": {
+                    "kind": "unsupported_syntax",
+                    "message": "import is not available in code mode",
+                    "suggestions": ["use the supplied tools instead"],
+                },
+            })),
+            "b1",
+            Vec::new(),
+            false,
+        );
+        let body = block.body.join("\n");
+        assert_eq!(block.status, ToolLineStatus::Failed);
+        assert!(block.summary.ends_with("\u{b7} failed"));
+        assert!(body.contains("import is not available in code mode"));
+        assert!(body.contains("use the supplied tools instead"));
+    }
+
+    #[test]
+    fn codemode_execute_block_tolerates_donor_metadata_shape() {
+        // Honest seam: donor packs the trace as `metadata.toolCalls` with a
+        // `tool` key rather than `name`.
+        let block = codemode_execute_block(
+            &obj(json!({ "code": "return 1" })),
+            &obj(json!({
+                "output": "done",
+                "metadata": {
+                    "toolCalls": [
+                        { "tool": "fs.read", "status": "completed" },
+                        { "tool": "fs.write", "status": "running" },
+                    ]
+                },
+            })),
+            "b1",
+            Vec::new(),
+            false,
+        );
+        let body = block.body.join("\n");
+        assert!(body.contains("\u{21b3} fs.read"));
+        assert!(body.contains("\u{21b3} fs.write \u{b7} running"));
+        assert_eq!(block.summary, "Code Mode \u{b7} execute \u{b7} 2 tool calls");
+    }
+
+    #[test]
+    fn codemode_execute_block_bounds_a_huge_program() {
+        let huge = (0..500)
+            .map(|i| format!("x{i} = {i}"))
+            .collect::<Vec<_>>()
+            .join("\n");
+        let block = codemode_execute_block(
+            &obj(json!({ "code": huge })),
+            &obj(json!({})),
+            "b1",
+            Vec::new(),
+            false,
+        );
+        assert!(block.body.join("\n").contains("more lines"));
+    }
+
+    #[test]
+    fn codemode_execute_block_no_calls_reads_gracefully() {
+        let block = codemode_execute_block(
+            &obj(json!({ "code": "return 42" })),
+            &obj(json!({ "output": "42" })),
+            "b1",
+            Vec::new(),
+            false,
+        );
+        assert_eq!(block.summary, "Code Mode \u{b7} execute \u{b7} no tool calls");
+        assert!(!block.body.iter().any(|l| l == "tool calls"));
+    }
+
+    #[test]
+    fn codemode_execute_reducer_special_cases_into_a_codemode_block() {
+        let mut reducer = make_reducer("chat");
+        reducer.handle(&prompt_submit(SID, "orchestrate", 1.0));
+        reducer.handle(&tool_pre(
+            SID,
+            "c1",
+            "execute",
+            json!({ "code": CODEMODE_PROGRAM }),
+            2.0,
+        ));
+        reducer.handle(&tool_post(
+            SID,
+            "c1",
+            "execute",
+            json!({ "code": CODEMODE_PROGRAM }),
+            json!({
+                "output": "scanned 2 files",
+                "status": "completed",
+                "tool_calls": [{ "name": "read.list_files", "status": "completed" }],
+            }),
+            3.0,
+        ));
+        let codemode = codemode_lines(&reducer);
+        assert_eq!(codemode.len(), 1);
+        let block = &codemode[0];
+        assert_eq!(block.tool_call_ids, vec!["c1".to_string()]);
+        let body = block.body.join("\n");
+        assert!(body.contains("return totals"));
+        assert!(body.contains("\u{21b3} read.list_files"));
+        assert!(body.contains("scanned 2 files"));
+        // It is its OWN block, not folded into a generic `used execute` digest.
+        assert!(!reducer.host().blocks.iter().any(|b| matches!(
+            b,
+            TranscriptBlock::ToolLine(t) if t.summary.contains("used execute")
+        )));
+    }
+
+    #[test]
+    fn codemode_execute_failure_marks_the_block_failed() {
+        let mut reducer = make_reducer("chat");
+        reducer.handle(&prompt_submit(SID, "orchestrate", 1.0));
+        reducer.handle(&tool_pre(SID, "c1", "execute", json!({ "code": "import os" }), 2.0));
+        reducer.handle(&tool_post(
+            SID,
+            "c1",
+            "execute",
+            json!({ "code": "import os" }),
+            json!({
+                "error": true,
+                "diagnostic": {
+                    "kind": "unsupported_syntax",
+                    "message": "import is not available in code mode",
+                },
+            }),
+            3.0,
+        ));
+        let codemode = codemode_lines(&reducer);
+        assert_eq!(codemode.len(), 1);
+        assert_eq!(codemode[0].status, ToolLineStatus::Failed);
+        assert!(codemode[0]
+            .body
+            .join("\n")
+            .contains("import is not available in code mode"));
     }
 
     fn agent_spawned(agent: &str, sub: &str, ts: f64) -> ev::UIEvent {
