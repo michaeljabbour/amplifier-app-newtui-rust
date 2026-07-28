@@ -232,7 +232,7 @@ const IDLE: ContextSet = ContextSet::of(&[Context::Idle]);
 const IDLE_RUNNING: ContextSet = ContextSet::of(&[Context::Idle, Context::Running]);
 
 /// The one table (Python `KEYMAP`), in the exact source order.
-pub const KEYMAP: [Binding; 44] = [
+pub const KEYMAP: [Binding; 45] = [
     // Submission / steering / queueing (spec §5).
     b("submit", &["enter"], "enter", IDLE),
     b("steer", &["enter"], "enter", RUNNING),
@@ -257,6 +257,13 @@ pub const KEYMAP: [Binding; 44] = [
     // ctrl+n cycles its row window default → +2 → +3 → back (ctrl+n is
     // claimed by neither the app tables nor Textual's TextArea defaults).
     b("plan_drilldown", &["ctrl+n"], "ctrl-n", NO_APPROVAL),
+    // Prompt-stash (HGT from opencode): stash the in-progress draft. The
+    // save direction MUST be a keybind — typing a "/stash" command would
+    // make the composer text the palette filter, clobbering the very draft
+    // it means to save. Recall is the /unstash + /stashes commands. ctrl+s
+    // survives raw mode (crossterm disables IXON), so it is not swallowed
+    // as terminal flow-control XOFF.
+    b("stash_prompt", &["ctrl+s"], "ctrl-s stash", IDLE_RUNNING),
     // In-panel navigation.
     b("palette_up", &["up"], "↑↓", PALETTE),
     b("palette_down", &["down"], "↑↓", PALETTE),
@@ -423,6 +430,18 @@ mod tests {
 
     #[test]
     fn test_keymap_validates_clean() {
+        validate(&KEYMAP).unwrap();
+    }
+
+    #[test]
+    fn test_stash_prompt_bound_to_ctrl_s_idle_and_running() {
+        // prompt-stash (HGT): ctrl+s stashes the draft, active while composing
+        // or while a turn runs; the new chord does not collide.
+        let binding = KEYMAP.iter().find(|b| b.action == "stash_prompt").unwrap();
+        assert_eq!(binding.keys, ["ctrl+s"]);
+        assert_eq!(binding.contexts, IDLE_RUNNING);
+        assert_eq!(binding.label, "ctrl-s stash");
+        assert!(binding.label.chars().count() <= 32);
         validate(&KEYMAP).unwrap();
     }
 

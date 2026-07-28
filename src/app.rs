@@ -48,6 +48,7 @@ use crate::model::blocks::{
 use crate::model::lanes::LaneRegistry;
 use crate::model::modes::{cycle_mode, get_mode, ModeProfile};
 use crate::model::native_modes::posture_conflict_notice;
+use crate::model::prompt_stash::{stash_list_spans, PromptStash};
 use crate::model::queues::{
     DeferOptions, LaneSteeringQueue, MessageKind, NeedsYouQueue, SteeringQueue,
 };
@@ -164,6 +165,8 @@ pub struct UiState {
     pub rewind: RewindStrip,
     pub palette: PaletteStrip<CommandSpec>,
     pub composer: Composer,
+    /// Prompt-stash (HGT from opencode): session-scoped saved drafts.
+    pub stash: PromptStash,
     pub title: TitleBar,
     pub approval: Option<ApprovalBar>,
     pub mode: &'static ModeProfile,
@@ -255,6 +258,7 @@ impl UiState {
             rewind: RewindStrip::new(),
             palette: PaletteStrip::new(specs),
             composer,
+            stash: PromptStash::new(),
             title: TitleBar::new(),
             approval: None,
             mode,
@@ -1408,6 +1412,10 @@ impl App {
                 self.action_plan_drilldown();
                 return;
             }
+            "ctrl+s" => {
+                self.action_stash_prompt();
+                return;
+            }
             _ => {}
         }
 
@@ -2238,6 +2246,23 @@ impl App {
     }
 
     // -- actions -------------------------------------------------------------------
+
+    /// `ctrl+s`: stash the in-progress draft and clear the composer.
+    ///
+    /// A no-op with a notice when the composer is empty (donor: the stash
+    /// command is enabled only for a non-empty draft).
+    fn action_stash_prompt(&mut self) {
+        let text = self.ui.borrow().composer.text().to_string();
+        if text.trim().is_empty() {
+            self.ui.borrow_mut().show_notice("nothing to stash", None);
+            return;
+        }
+        let mut ui = self.ui.borrow_mut();
+        ui.stash.push(&text, wall_now());
+        ui.composer.clear();
+        let count = ui.stash.count();
+        ui.show_notice(&format!("draft stashed · {count} in stash"), None);
+    }
 
     fn action_cycle_mode_impl(&mut self) {
         let next = {
@@ -3104,6 +3129,55 @@ impl CommandHost for App {
             detail
         };
         self.ui.borrow_mut().show_notice(&notice, None);
+    }
+
+    fn recall_stash(&self, index: Option<usize>) {
+        let mut ui = self.ui.borrow_mut();
+        if ui.stash.is_empty() {
+            ui.show_notice("no stashed drafts", None);
+            return;
+        }
+        let entry = match index {
+            None => ui.stash.pop(),
+            Some(n) => ui.stash.recall(n),
+        };
+        match entry {
+            None => {
+                let n = index.unwrap_or(0);
+                ui.show_notice(
+                    &format!("no stashed draft #{n} · /stashes lists them"),
+                    None,
+                );
+            }
+            Some(entry) => {
+                ui.composer.set_draft(&entry.text);
+                let remaining = ui.stash.count();
+                let notice = if remaining > 0 {
+                    format!("draft restored · {remaining} left")
+                } else {
+                    "draft restored".to_string()
+                };
+                ui.show_notice(&notice, None);
+            }
+        }
+    }
+
+    fn list_stashes(&self) {
+        let spans = {
+            let ui = self.ui.borrow();
+            if ui.stash.is_empty() {
+                None
+            } else {
+                Some(stash_list_spans(ui.stash.entries(), wall_now()))
+            }
+        };
+        match spans {
+            None => self.ui.borrow_mut().show_notice("no stashed drafts", None),
+            Some(spans) => {
+                let id = self.allocator.borrow_mut().next_id();
+                self.append_block(Answer::new(id, spans).into());
+            }
+        }
     }
 }
 

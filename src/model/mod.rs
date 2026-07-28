@@ -8,6 +8,7 @@ pub mod injection;
 pub mod lanes;
 pub mod modes;
 pub mod native_modes;
+pub mod prompt_stash;
 pub mod queues;
 pub mod redaction;
 pub mod terminal;

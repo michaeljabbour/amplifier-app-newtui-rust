@@ -475,6 +475,16 @@ impl Composer {
         self.insert_and_notify(text);
     }
 
+    /// Load `text` as the whole draft, cursor at the end (prompt-stash recall).
+    ///
+    /// The `/unstash` recall seam: unlike [`Composer::insert_text`], this
+    /// replaces the buffer wholesale and ends any history browsing, mirroring
+    /// the composer's own `load_history_text` (Python `Composer.set_draft`).
+    pub fn set_draft(&mut self, text: &str) {
+        self.end_history_navigation();
+        self.load_history_text(text);
+    }
+
     /// Load persisted user prompts so resumed sessions keep ↑ history.
     pub fn seed_history<S: AsRef<str>, I: IntoIterator<Item = S>>(&mut self, prompts: I) {
         for prompt in prompts {
@@ -1253,5 +1263,23 @@ mod tests {
         assert_eq!(cursor_location(text, 4), (1, 1));
         assert_eq!(cursor_location(text, 8), (2, 2));
         assert_eq!(cursor_location(text, 0), (0, 0));
+    }
+
+    /// Pins the composer half of the `/unstash` recall seam: set_draft loads
+    /// the whole draft, cursor at end, and ends history browsing.
+    #[test]
+    fn test_set_draft_replaces_buffer_and_ends_history_nav() {
+        let mut composer = Composer::default();
+        type_str(&mut composer, "older");
+        composer.handle_key("enter"); // seeds prompt history
+        composer.handle_key("up"); // browsing history: text == "older"
+        assert!(composer.history_browsing());
+        composer.set_draft("recalled stash text");
+        assert_eq!(composer.text(), "recalled stash text");
+        assert!(!composer.history_browsing());
+        assert_eq!(
+            composer.input().cursor_location(),
+            (0, "recalled stash text".chars().count())
+        );
     }
 }

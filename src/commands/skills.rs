@@ -406,6 +406,17 @@ mod tests {
         fn fork_session(&self, directive: &str) {
             self.record(format!("fork_session:{directive}"));
         }
+
+        fn recall_stash(&self, index: Option<usize>) {
+            self.record(format!(
+                "recall_stash:{}",
+                index.map_or_else(|| "None".to_string(), |i| i.to_string())
+            ));
+        }
+
+        fn list_stashes(&self) {
+            self.record("list_stashes");
+        }
     }
 
     fn added_names(added: &[CommandSpec]) -> Vec<&str> {
