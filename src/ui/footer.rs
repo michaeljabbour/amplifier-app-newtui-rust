@@ -36,6 +36,7 @@ use rust_decimal::Decimal;
 
 use crate::model::blocks::{Segment, StyleToken, GLYPH_YIELD};
 use crate::model::modes::{profile, ModeId};
+use crate::model::formatting::format_tokens_compact;
 use crate::model::native_modes::native_badge_text;
 use crate::ui::keymap::{footer_hint, hint_label, Context};
 
@@ -73,6 +74,15 @@ pub struct FooterState {
     /// True when any usage this session was unpriceable → the total is a
     /// floor, rendered `~$1.23` (never lie in the footer).
     pub cost_estimated: bool,
+    /// Live context occupancy as a whole-number % of the real window
+    /// (authoritative `context.state`; the same window the backend meters
+    /// against). `None` before the first snapshot, or when the window is
+    /// unknown (donor `model.limit.context ? … : null` — omit the %).
+    pub context_pct: Option<u8>,
+    /// Context tokens used — the last provider response's occupancy
+    /// (donor `last.tokens.*` sum). `None` before any usage; rendered
+    /// alone (`12.4k ctx`) when the window is unknown.
+    pub context_tokens: Option<u64>,
     /// True when the last turn shipped → green `▲` yield glyph.
     pub shipped: bool,
     /// Queued next-turn messages → orange `· qN` marker.
@@ -99,6 +109,8 @@ impl Default for FooterState {
             session_short: String::new(),
             cost: Decimal::ZERO,
             cost_estimated: false,
+            context_pct: None,
+            context_tokens: None,
             shipped: false,
             queued: 0,
             waiting: 0,
@@ -153,6 +165,20 @@ fn cost_part(state: &FooterState, shipped_glyph: bool) -> String {
     part
 }
 
+/// The live context readout (donor: context tokens + % of the window).
+/// `NN% ctx` when a window/percentage is known; the compact token count
+/// alone (`12.4k ctx`) when the window is unknown (honest — omit the %,
+/// never a guessed denominator); empty before any usage exists.
+fn context_part(state: &FooterState) -> String {
+    if let Some(pct) = state.context_pct {
+        return format!("{pct}% ctx");
+    }
+    if let Some(tokens) = state.context_tokens {
+        return format!("{} ctx", format_tokens_compact(tokens));
+    }
+    String::new()
+}
+
 /// The left-segment parts, with decorative ones optionally dropped.
 fn left_parts(state: &FooterState, drops: FitDrops) -> Vec<String> {
     let mode = profile(state.mode_id);
@@ -172,6 +198,10 @@ fn left_parts(state: &FooterState, drops: FitDrops) -> Vec<String> {
     }
     if !drops.session && !state.session_short.is_empty() {
         parts.push(state.session_short.clone());
+    }
+    let ctx = context_part(state);
+    if !ctx.is_empty() {
+        parts.push(ctx);
     }
     parts.push(cost_part(state, true));
     if state.queued > 0 {
@@ -274,6 +304,10 @@ pub fn footer_left_segments(state: &FooterState, width: usize) -> Vec<Segment> {
     }
     if !drops.session && !state.session_short.is_empty() {
         rest_parts.push(state.session_short.clone());
+    }
+    let ctx = context_part(state);
+    if !ctx.is_empty() {
+        rest_parts.push(ctx);
     }
     rest_parts.push(cost_part(state, false));
 
@@ -461,6 +495,67 @@ mod tests {
         assert!(footer_left_text(&state).ends_with(" · Plan 2/4"));
         // default total=0 → absent
         assert!(!footer_left_text(&full_state()).contains("Plan"));
+    }
+
+    // -- context readout (live tokens + true % of the real window) ------------
+
+    /// Donor order (tokens/% then $ spent): the `NN% ctx` readout sits right
+    /// before the cost part.
+    #[test]
+    fn test_left_text_context_pct_segment_sits_before_cost() {
+        let state = FooterState {
+            mode_id: ModeId::Plan,
+            cost: Decimal::from_str("1.24").unwrap(),
+            context_pct: Some(41),
+            ..FooterState::default()
+        };
+        assert_eq!(footer_left_text(&state), "mode plan · read-only · 41% ctx · $1.24");
+    }
+
+    /// Honest fallback (donor `model.limit.context ? … : null`): an unknown
+    /// window omits the % and shows the compact token count alone.
+    #[test]
+    fn test_left_text_context_tokens_only_when_window_unknown() {
+        let state = FooterState {
+            mode_id: ModeId::Plan,
+            cost: Decimal::from_str("1.24").unwrap(),
+            context_tokens: Some(12_400),
+            ..FooterState::default()
+        };
+        assert_eq!(footer_left_text(&state), "mode plan · read-only · 12k ctx · $1.24");
+    }
+
+    /// A known window wins: the % form, never the bare token count.
+    #[test]
+    fn test_left_text_context_pct_preferred_over_tokens() {
+        let state = FooterState {
+            context_pct: Some(41),
+            context_tokens: Some(12_400),
+            ..FooterState::default()
+        };
+        let left = footer_left_text(&state);
+        assert!(left.contains("41% ctx"));
+        assert!(!left.contains("12k ctx"));
+    }
+
+    /// Both None (no usage yet) → no ctx segment at all; existing golden
+    /// states (which never set context) are unaffected.
+    #[test]
+    fn test_left_text_no_context_readout_before_usage() {
+        assert!(!footer_left_text(&FooterState::default()).contains("ctx"));
+        assert!(!footer_left_text(&full_state()).contains("ctx"));
+    }
+
+    /// The painted segments carry the ctx readout immediately before the
+    /// cost part (donor order); cost never drops, so this adjacency holds.
+    #[test]
+    fn test_footer_paints_context_readout_before_cost() {
+        let state = FooterState {
+            context_pct: Some(41),
+            ..full_state()
+        };
+        let painted = line_plain(&footer_left_segments(&state, 200));
+        assert!(painted.contains("41% ctx · $0.87"), "{painted}");
     }
 
     #[test]

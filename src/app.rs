@@ -714,6 +714,15 @@ pub struct App {
     /// close-time `spec_lookup` re-resolve sees it (Python `turn_spec`
     /// reads `self._runtime.interrupted_close` live, same event loop).
     demo_interrupt_bridge: Option<Box<dyn Fn()>>,
+    /// Latest authoritative context readout from a backend `context.state`
+    /// record (donor sidebar-context parity): context tokens used and the
+    /// true % of the real window. `None` before the first snapshot (the
+    /// existing pre-context.state footer behavior). `context_pct` alone is
+    /// `None` when the window is unknown (render tokens without a %). This
+    /// is display-only — cost stays priced by the reducer from usage events
+    /// (one source of truth), so the snapshot never feeds token/cost totals.
+    context_pct: Option<u8>,
+    context_tokens: Option<u64>,
 }
 
 impl App {
@@ -795,6 +804,8 @@ impl App {
             clipboard_copier: Box::new(app_support::os_clipboard_copy),
             steer_echoes: RefCell::new(HashMap::new()),
             demo_interrupt_bridge: None,
+            context_pct: None,
+            context_tokens: None,
         }
     }
 
@@ -973,6 +984,17 @@ impl App {
                         .borrow_mut()
                         .show_notice(&format!("turn failed · {error}"), None);
                 }
+            }
+            WireEvent::ContextState {
+                context_tokens,
+                context_pct,
+            } => {
+                // Authoritative meter snapshot (donor sidebar-context
+                // parity): the footer's context readout switches to these
+                // true numbers. Display-only — cost stays usage-priced by
+                // the reducer, so this never touches token/cost totals.
+                self.context_tokens = context_tokens;
+                self.context_pct = context_pct;
             }
             WireEvent::Event(event) => {
                 // Demo esc-interrupt: the cancelled close-out precedes its
@@ -2692,6 +2714,8 @@ impl App {
             plan_total: plan_total as u64,
             context: ui.footer_context(),
             kitty_protocol: self.kitty_protocol,
+            context_pct: self.context_pct,
+            context_tokens: self.context_tokens,
         }
     }
 
