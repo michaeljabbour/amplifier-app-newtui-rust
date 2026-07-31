@@ -1,6 +1,6 @@
 //! Title bar chrome (DESIGN-SPEC §2 item 1).
 //!
-//! Centered title `amplifier-app-tui — Amplifier — <state> — <bundle> —
+//! Centered title `amplifier — <state> — <bundle> —
 //! <session-short>` on the `bg-chrome` background. While a turn is running
 //! the title is prefixed with an orange spinner glyph cycling `✳ ✦ ✧ ✦`
 //! every ~260ms (the app drives the tick; see [`SPINNER_INTERVAL`]).
@@ -31,8 +31,7 @@ pub const TERMINAL_SPINNER_FRAMES: [&str; 10] =
 /// Keep macOS terminal tabs useful when a plan step has a long title.
 pub const TERMINAL_TITLE_MAX_CHARS: usize = 180;
 
-pub const APP_TITLE_NAME: &str = "amplifier-app-tui";
-pub const PRODUCT_NAME: &str = "Amplifier";
+pub const APP_TITLE_NAME: &str = "amplifier";
 
 /// True for Unicode general category `Cc` (C0 controls, DEL, C1 controls) —
 /// the exact set `unicodedata.category(ch) == "Cc"` matches in the Python.
@@ -222,7 +221,7 @@ impl TitleBar {
     }
 
     fn plain_title(&self) -> String {
-        let mut parts: Vec<&str> = vec![APP_TITLE_NAME, PRODUCT_NAME, &self.state_text];
+        let mut parts: Vec<&str> = vec![APP_TITLE_NAME, &self.state_text];
         if !self.bundle.is_empty() {
             parts.push(&self.bundle);
         }
@@ -269,7 +268,7 @@ mod tests {
         bar.set_session_short("a1b2c3");
         assert_eq!(
             bar.title_text(),
-            "amplifier-app-tui — Amplifier — ready — dev-bundle — a1b2c3"
+            "amplifier — ready — dev-bundle — a1b2c3"
         );
     }
 
@@ -277,7 +276,7 @@ mod tests {
     fn test_empty_identity_fragments_are_skipped() {
         let mut bar = TitleBar::new();
         bar.set_state_text("planning");
-        assert_eq!(bar.title_text(), "amplifier-app-tui — Amplifier — planning");
+        assert_eq!(bar.title_text(), "amplifier — planning");
     }
 
     #[test]
@@ -314,7 +313,7 @@ mod tests {
 
     #[test]
     fn test_app_name_constant() {
-        assert_eq!(APP_TITLE_NAME, "amplifier-app-tui");
+        assert_eq!(APP_TITLE_NAME, "amplifier");
     }
 
     #[test]
@@ -377,7 +376,7 @@ mod tests {
         bar.set_session_short("a1b2c3");
         assert_eq!(
             bar.title_text(),
-            "amplifier-app-tui — Amplifier — ready — dev — a1b2c3"
+            "amplifier — ready — dev — a1b2c3"
         );
 
         bar.set_running(true);
@@ -410,11 +409,11 @@ mod tests {
         let changed = bar.set_state_text("planning").expect("first change emits");
         assert_eq!(
             changed.title,
-            "amplifier-app-tui — Amplifier — planning"
+            "amplifier — planning"
         );
         assert_eq!(
             changed.terminal_title,
-            "amplifier-app-tui — Amplifier — planning"
+            "amplifier — planning"
         );
         assert!(bar.set_state_text("planning").is_none());
         let running = bar.set_running(true).expect("spinner prefix changes title");
@@ -431,14 +430,14 @@ mod tests {
         let mut bar = TitleBar::new();
         assert_eq!(
             bar.title_spans(),
-            vec![("amplifier-app-tui — Amplifier — ready".to_string(), None)]
+            vec![("amplifier — ready".to_string(), None)]
         );
         bar.set_running(true);
         assert_eq!(
             bar.title_spans(),
             vec![
                 ("✳".to_string(), Some(StyleToken::Orange)),
-                (" amplifier-app-tui — Amplifier — ready".to_string(), None),
+                (" amplifier — ready".to_string(), None),
             ]
         );
     }

@@ -465,6 +465,10 @@ pub struct GovernanceHook {
     // on. We abstain (`continue`) for those tools so hooks-mode stays
     // authoritative for them; every other tool still faces the posture.
     native_tools: Option<NativeTools>,
+    // `permissions.governance: open` (the default) — the auto posture is a
+    // pure pass-through, matching platform behavior; only an explicitly
+    // chosen posture gates. `gated` keeps auto's classifier gate.
+    gate_auto: bool,
     user_messages: Mutex<Vec<String>>,
 }
 
@@ -495,8 +499,16 @@ impl GovernanceHook {
             permission_resolver: None,
             capability_resolver: None,
             native_tools: None,
+            gate_auto: true,
             user_messages: Mutex::new(Vec::new()),
         }
+    }
+
+    /// Python `gate_auto=` keyword (`permissions.governance`): `false` makes
+    /// the default `auto` posture a pure pass-through.
+    pub fn with_gate_auto(mut self, gate_auto: bool) -> Self {
+        self.gate_auto = gate_auto;
+        self
     }
 
     /// Python keyword argument `broker=`.
@@ -664,6 +676,13 @@ impl GovernanceHook {
     }
 
     fn govern_tool(&self, data: &Payload) -> HookResult {
+        if !self.gate_auto && (self.mode)() == "auto" {
+            // permissions.governance: open (default) — auto is pure platform
+            // behavior: no classifier, no parking, no dependency cascade. The
+            // tool:post/tool:error injection probe stays live regardless.
+            self.denial_log.lock().unwrap().record_non_denial();
+            return HookResult::cont();
+        }
         let tool_name = tool_name_from(data);
         let tool_input = mapping(data.get("tool_input").or_else(|| data.get("input")));
         let action = action_text(&tool_name, &tool_input);
@@ -1398,6 +1417,34 @@ mod tests {
         assert_eq!(result.action, "deny"); // deny-and-continue, never a halt
         assert_eq!(needs_you.pending_count(), 1); // footer "1 decision waiting · ctrl-y"
         assert_eq!(needs_you.pending()[0].question, "Allow git push origin main?");
+        assert_eq!(total(&log), 1);
+    }
+
+    #[test]
+    fn test_open_governance_auto_passes_risky_actions_through() {
+        // permissions.governance: open (default) — auto matches the platform.
+        let (hook, _, needs_you, log) =
+            make_hook_with("auto", Some(always((false, "should never run".into()))));
+        let hook = hook.with_gate_auto(false);
+        for _ in 0..2 {
+            let result = hook.handle_event(
+                "tool:pre",
+                &tool_pre("bash", json!({"command": "git push origin main"})),
+            );
+            assert_eq!(result.action, "continue"); // no classifier, no cascade
+        }
+        assert_eq!(needs_you.pending_count(), 0);
+        assert_eq!(total(&log), 0);
+    }
+
+    #[test]
+    fn test_open_governance_explicit_posture_still_gates() {
+        // Switching into plan/brainstorm is itself the opt-in.
+        let (hook, _, _, log) = make_hook("plan");
+        let hook = hook.with_gate_auto(false);
+        let result =
+            hook.handle_event("tool:pre", &tool_pre("write_file", json!({"file_path": "a.py"})));
+        assert_eq!(result.action, "deny");
         assert_eq!(total(&log), 1);
     }
 
