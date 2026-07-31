@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Comparative TUI startup/memory benchmark for the amplifier-app-newtui Rust migration.
+"""Comparative TUI startup/memory benchmark for the amplifier-app-tui Rust migration.
 
 Drives real terminal sessions through the forge PTY daemon (stdlib only; shells
 out to forge.py). For each candidate it measures:
@@ -45,7 +45,7 @@ FORGE = os.environ.get(
     "FORGE",
     "/Users/michaeljabbour/.claude/skills/amplifier-skill-forge/tools/forge.py",
 )
-REPO = "/Users/michaeljabbour/dev/amplifier-app-newtui"
+REPO = "/Users/michaeljabbour/dev/amplifier-app-tui"
 RUST = os.path.join(REPO, "rust-mvp")
 PERF = os.path.join(RUST, "perf")
 SCREENS = os.path.join(PERF, "screens")
@@ -263,7 +263,7 @@ CANDIDATES = [
         "cwd": RUST,
         "cmd": (
             f"AMPLIFIER_PERF_LOG={PERF}/rust-demo.perf.jsonl "
-            "./target/release/amplifier-newtui-rs --demo"
+            "./target/release/amplifier-tui-rs --demo"
         ),
         "ready": r"Message",
         "runs": 3,
@@ -276,7 +276,7 @@ CANDIDATES = [
         "cwd": RUST,
         "cmd": (
             f"AMPLIFIER_PERF_LOG={PERF}/rust-mock.perf.jsonl "
-            "./target/release/amplifier-newtui-rs"
+            "./target/release/amplifier-tui-rs"
         ),
         "ready": r"Message",
         "runs": 3,
@@ -286,7 +286,7 @@ CANDIDATES = [
     {
         "name": "py-demo",
         "cwd": REPO,
-        "cmd": "uv run amplifier-newtui --demo",
+        "cmd": "uv run amplifier-tui --demo",
         "ready": r"Message",
         "runs": 3,
         "turn": True,
@@ -296,9 +296,9 @@ CANDIDATES = [
         "name": "rust-live",
         "cwd": RUST,
         "cmd": (
-            f'AMPLIFIER_SERVE_CMD="uv run amplifier-newtui serve" '
+            f'AMPLIFIER_SERVE_CMD="uv run amplifier-tui serve" '
             f"AMPLIFIER_PERF_LOG={PERF}/rust-live.perf.jsonl "
-            "./target/release/amplifier-newtui-rs"
+            "./target/release/amplifier-tui-rs"
         ),
         "ready": r"Message",
         "ready_timeout_s": 240,
@@ -311,7 +311,7 @@ CANDIDATES = [
     {
         "name": "py-live",
         "cwd": REPO,
-        "cmd": "uv run amplifier-newtui",
+        "cmd": "uv run amplifier-tui",
         "ready": r"Message",
         "ready_timeout_s": 240,
         # composer draws before the runtime is up; session identity (model name

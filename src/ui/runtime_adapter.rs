@@ -1,6 +1,6 @@
 //! Runtime adapters: the seam between the app and a runtime.
 //!
-//! Port of `src/amplifier_app_newtui/ui/runtime_adapter.py` (assessment +
+//! Port of `src/amplifier_app_tui/ui/runtime_adapter.py` (assessment +
 //! contract port).
 //!
 //! ADR-0007 §Runtimes: the app consumes one event stream and cannot tell a
@@ -150,7 +150,7 @@ pub trait RuntimeAdapter {
     }
 
     /// `adapter.session_id` — full stored-session id, surfaced on exit so
-    /// the CLI can print the exact `amplifier-newtui resume <id>` command
+    /// the CLI can print the exact `amplifier-tui resume <id>` command
     /// (S4). Empty for demo sessions, which have no resumable store entry.
     fn session_id(&self) -> String {
         String::new()

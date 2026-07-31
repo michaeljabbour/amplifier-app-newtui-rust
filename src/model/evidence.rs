@@ -3,7 +3,7 @@
 //! DESIGN-SPEC §10: clicking a final answer prints an evidence block whose
 //! numbered teal claims read `¹ "quote" → <tool call that grounds it>`.
 //!
-//! Port of `src/amplifier_app_newtui/model/evidence.py`.
+//! Port of `src/amplifier_app_tui/model/evidence.py`.
 
 use serde::{Deserialize, Serialize};
 

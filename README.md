@@ -1,32 +1,32 @@
-# amplifier-newtui-rs
+# amplifier-tui-rs
 
 A Rust/ratatui port of the Amplifier TUI experience. By default it is a
-**pure protocol client of the real Python `amplifier-newtui serve` backend**
+**pure protocol client of the real Python `amplifier-tui serve` backend**
 (amplifier-core untouched); `--demo` runs the scripted in-process demo with
 **no Python, no network** (the same explicit feature the Python app ships as
 `--demo`). There is no other scripted path: if the backend cannot spawn, the
 app renders the honest boot-failure diagnosis (`⊘ session failed to start · …`
 + the doctor hint) — never a silent demo.
 
-This repo was extracted from `amplifier-app-newtui`'s `rust-mvp/` directory
+This repo was extracted from `amplifier-app-tui`'s `rust-mvp/` directory
 (history preserved via `git subtree split`); the unit-by-unit port ledger is
 the repo-root `MIGRATION.md`, parity evidence in `PARITY.md`, performance
 work in `PERFORMANCE.md` + `perf/`.
 
-## Relationship to the Python repo (`amplifier-app-newtui`)
+## Relationship to the Python repo (`amplifier-app-tui`)
 
 The Python repo is a **runtime dependency by architecture, not by build**:
 this crate builds and its offline test suite passes with no Python checkout
-anywhere. But the default run mode spawns the Python `amplifier-newtui serve`
+anywhere. But the default run mode spawns the Python `amplifier-tui serve`
 backend, and a handful of oracle/drift tests read the Python source to pin
 parity. Those paths resolve the checkout as:
 
-1. `AMPLIFIER_PY_CHECKOUT=<path to an amplifier-app-newtui checkout>` when set
-2. else the sibling directory `../amplifier-app-newtui` next to this repo
+1. `AMPLIFIER_PY_CHECKOUT=<path to an amplifier-app-tui checkout>` when set
+2. else the sibling directory `../amplifier-app-tui` next to this repo
 
 When the checkout is absent, the drift-canary/oracle tests **skip loudly**
 (a `SKIPPING …` line on stderr, never a failure) and the launcher falls
-through to an installed `amplifier-newtui` on PATH.
+through to an installed `amplifier-tui` on PATH.
 
 It deliberately mirrors the Python app's architecture so it reads as a port path,
 not a toy:
@@ -63,7 +63,7 @@ Rust ratatui UI  ⇄  submissions (stdin)  ⇄  backend process  ⇄  amplifier-
 ```
 
 This is the Codex `codex-tui ⇄ codex-core` split. The backend is the real
-Python `amplifier-newtui serve` (`kernel/serve.py`), which wraps
+Python `amplifier-tui serve` (`kernel/serve.py`), which wraps
 amplifier-core's existing API. **Migrating the UI to Rust requires zero changes
 to amplifier-core** — it stays a black box behind the same Python boundary the
 Textual app uses today. When core later exposes a Rust API, swap
@@ -106,30 +106,30 @@ Opt-in boot-milestone log: `AMPLIFIER_PERF_LOG=<path>` appends JSONL lines
 
 The default runtime mirrors the Python launcher — real session by default,
 honest failure: when a Python checkout is found (`AMPLIFIER_PY_CHECKOUT`, else
-the sibling `../amplifier-app-newtui`), it spawns the **real** backend
-`uv run --project <checkout> amplifier-newtui serve` (`kernel/serve.py`,
+the sibling `../amplifier-app-tui`), it spawns the **real** backend
+`uv run --project <checkout> amplifier-tui serve` (`kernel/serve.py`,
 wrapping the live `RealRuntime` + `ApprovalBroker` — **zero changes to
 amplifier-core**). Without a checkout it spawns the installed
-`amplifier-newtui serve` from PATH. If the spawn fails, the boot-failure
+`amplifier-tui serve` from PATH. If the spawn fails, the boot-failure
 diagnosis renders — there is no scripted fallback of any kind.
 
 `AMPLIFIER_SERVE_CMD` overrides the backend command outright:
 
 ```sh
 # NOTE: the command runs with THIS repo as cwd — make it location-independent:
-AMPLIFIER_SERVE_CMD="uv run --project ~/dev/amplifier-app-newtui amplifier-newtui serve" cargo run --release
+AMPLIFIER_SERVE_CMD="uv run --project ~/dev/amplifier-app-tui amplifier-tui serve" cargo run --release
 ```
 
 The Python launcher's TUI-relevant flags are accepted and forwarded to the
 backend `serve` command (and `--mode` also seeds the opening posture):
 
 ```sh
-cargo run --release -- --bundle newtui -p anthropic -m claude-sonnet-4-5 \
+cargo run --release -- --bundle tui -p anthropic -m claude-sonnet-4-5 \
     --mode plan --resume core-0123
 ```
 
 On exit, a real session prints the same resume hint as the Python app
-(`resume this session: amplifier-newtui resume <id>`).
+(`resume this session: amplifier-tui resume <id>`).
 
 ## What it does NOT do (recorded gaps — the MIGRATION.md ui/app row is canonical)
 - per-widget shimmer timers (one global tick clock at Python cadences instead —

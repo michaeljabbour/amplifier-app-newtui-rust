@@ -1,6 +1,6 @@
 //! Pure transcript renderers: `(block, width)` → lines of Segments.
 //!
-//! Port of `src/amplifier_app_newtui/ui/transcript_render.py` (issue #33):
+//! Port of `src/amplifier_app_tui/ui/transcript_render.py` (issue #33):
 //! the 21 pure `_render_*` block→segment transforms and the dispatch table
 //! have no widget state, so they live here as plain functions unit-tested by
 //! the golden width matrix (ADR-0007: pure renderers are golden-tested). The

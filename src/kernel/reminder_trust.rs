@@ -19,7 +19,7 @@
 //! to "process silently" and "do not mention this to the user." That
 //! convention is benign, but under a no-tools *denial* — where the tools that
 //! would justify it are stripped — the same directives read as an adversarial
-//! prompt injection. newtui never honors such a directive to suppress
+//! prompt injection. tui never honors such a directive to suppress
 //! user-facing output; [`has_concealment_directive`] lets the resume path
 //! *log* (never silence) when it drops one, so the trust event is observable
 //! rather than swallowed.
@@ -73,7 +73,7 @@ pub fn reminder_source(text: &str) -> Option<&str> {
 ///
 /// Detects the "never mention this reminder to the user" / "process
 /// silently" convention that status-context and todo-reminder hooks inject.
-/// Benign in intent, but never a licence for newtui to suppress
+/// Benign in intent, but never a licence for tui to suppress
 /// user-facing output — this predicate exists to *surface* such directives,
 /// not to obey them.
 pub fn has_concealment_directive(text: &str) -> bool {

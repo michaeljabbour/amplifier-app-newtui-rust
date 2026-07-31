@@ -12,7 +12,7 @@ Python kernel. It owns the turn loop and speaks a bidirectional line protocol:
       "event":{"kind":...}}  plus session.started.
 
 In the real thing the turn loop body below is replaced by calls into
-`amplifier_app_newtui.kernel` (RealRuntime.submit / ApprovalBroker / the
+`amplifier_app_tui.kernel` (RealRuntime.submit / ApprovalBroker / the
 normalized UIEvent stream) — which wraps amplifier-core. **amplifier-core is
 never modified**; this process is purely a client of its existing Python API,
 exactly as the interactive Textual app is today. The Rust front-end, in turn, is
@@ -271,13 +271,13 @@ def main() -> None:
     # Boot phases land BEFORE session.started, exactly as kernel/serve.py's
     # on_progress reports RealRuntime's start (module names on the splash
     # while amplifier loads, instead of a blank screen).
-    boot_progress("loading", "newtui")
+    boot_progress("loading", "tui")
     boot_progress("installing_package", "tool-bash")
     boot_progress("creating", "session")
     _emit({
         "type": "session.started",
         "session_id": "core-01",
-        "bundle": "newtui",
+        "bundle": "tui",
         "model": "claude-sonnet-4-5",
     })
     while True:

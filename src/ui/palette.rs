@@ -1,6 +1,6 @@
 //! Command palette strip (DESIGN-SPEC §6, §2 overlay strips).
 //!
-//! Port of `src/amplifier_app_newtui/ui/palette.py`.
+//! Port of `src/amplifier_app_tui/ui/palette.py`.
 //!
 //! A bordered strip docked ABOVE the composer (never a modal — ADR-0007/
 //! mockup): opens on `/`, live-filters by substring as the user types, and

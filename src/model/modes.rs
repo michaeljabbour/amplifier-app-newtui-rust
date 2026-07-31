@@ -1,6 +1,6 @@
 //! The five interaction modes and their cycle (DESIGN-SPEC §4, ADR-0005).
 //!
-//! Port of `src/amplifier_app_newtui/model/modes.py`.
+//! Port of `src/amplifier_app_tui/model/modes.py`.
 //!
 //! Mode → color/trust table (verbatim from the spec):
 //!

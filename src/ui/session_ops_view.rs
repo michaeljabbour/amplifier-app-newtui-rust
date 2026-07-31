@@ -1,6 +1,6 @@
 //! Segment renderers for the in-session ops commands.
 //!
-//! Port of `src/amplifier_app_newtui/ui/session_ops_view.py`.
+//! Port of `src/amplifier_app_tui/ui/session_ops_view.py`.
 //!
 //! `/model`, `/status`, `/tools`, `/agents` and `/diff` post an `Answer`
 //! to the transcript; these pure functions turn the kernel result data
@@ -320,7 +320,7 @@ pub fn status_spans(
 ///
 /// The live session (its short id is a prefix of *current*) is marked
 /// with a green ▸; the rest read dim. Read-only — switching sessions is
-/// a fresh `amplifier-newtui resume <id>` (noted in the header), never
+/// a fresh `amplifier-tui resume <id>` (noted in the header), never
 /// an in-place teardown.
 pub fn sessions_spans(summaries: &[SessionSummary], current: &str) -> Vec<Segment> {
     if summaries.is_empty() {
@@ -331,7 +331,7 @@ pub fn sessions_spans(summaries: &[SessionSummary], current: &str) -> Vec<Segmen
     }
     let mut spans = header(
         "Sessions",
-        &format!("{} stored · resume: amplifier-newtui resume <id>", summaries.len()),
+        &format!("{} stored · resume: amplifier-tui resume <id>", summaries.len()),
     );
     for summary in summaries {
         let is_current = !current.is_empty() && summary.session_id.starts_with(current);
@@ -586,7 +586,7 @@ mod tests {
         let spans = status_spans(
             &info,
             "build",
-            "newtui",
+            "tui",
             "abcdef",
             Decimal::from_str("1.23").unwrap(),
             &CompactionConfig {
@@ -598,7 +598,7 @@ mod tests {
         );
         let text = text(&spans);
         assert!(text.contains("build"));
-        assert!(text.contains("newtui"));
+        assert!(text.contains("tui"));
         assert!(text.contains("$1.23"));
         assert!(text.contains("high"));
         assert!(text.contains('2')); // agent count
@@ -718,7 +718,7 @@ mod tests {
             SessionSummary {
                 session_id: "abc12345ff".to_string(),
                 name: "auth".to_string(),
-                bundle: "newtui".to_string(),
+                bundle: "tui".to_string(),
                 messages: 6,
                 mtime: 0.0,
                 ..SessionSummary::default()

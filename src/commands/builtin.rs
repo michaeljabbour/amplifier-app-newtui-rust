@@ -1,6 +1,6 @@
 //! The built-in command set — descriptions verbatim from the mockup.
 //!
-//! Port of `src/amplifier_app_newtui/commands/builtin.py`.
+//! Port of `src/amplifier_app_tui/commands/builtin.py`.
 //!
 //! Each handler acts on the app only through the
 //! [`crate::commands::registry::CommandContext`] trait (posting messages /

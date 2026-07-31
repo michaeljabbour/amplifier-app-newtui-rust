@@ -22,7 +22,7 @@
 //! round-trip through JSON (ui-events.jsonl replay) losslessly and stay
 //! wire-compatible with the pydantic dumps of the Python app.
 //!
-//! Port of `src/amplifier_app_newtui/model/blocks.py`.
+//! Port of `src/amplifier_app_tui/model/blocks.py`.
 
 use std::fmt;
 

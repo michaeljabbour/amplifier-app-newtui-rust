@@ -1,6 +1,6 @@
 //! Skill aliases — discovered skills as first-class palette commands.
 //!
-//! Port of `src/amplifier_app_newtui/commands/skills.py`.
+//! Port of `src/amplifier_app_tui/commands/skills.py`.
 //!
 //! Brian's story #1: `/cranky-old-sam` (and its `shortcut:` alias
 //! `/cosam`) must resolve exactly like any built-in before slash input

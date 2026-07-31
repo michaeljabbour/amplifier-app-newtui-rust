@@ -1,6 +1,6 @@
 //! In-session `/allowed-dirs` and `/denied-dirs` UI controller.
 //!
-//! Port of `src/amplifier_app_newtui/ui/directory_admin.py`. The Python
+//! Port of `src/amplifier_app_tui/ui/directory_admin.py`. The Python
 //! module is a pure controller: it parses the slash-command arguments,
 //! validates `add` targets against the filesystem, and drives a host
 //! protocol (`adapter` + `allocator` + `append_block` + `show_notice`).

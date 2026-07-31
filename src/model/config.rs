@@ -1,6 +1,6 @@
 //! Live session configuration state (the `/config` domain model).
 //!
-//! Port of `src/amplifier_app_newtui/model/config.py`: a pure,
+//! Port of `src/amplifier_app_tui/model/config.py`: a pure,
 //! rendering-free state object that both the demo and real runtimes drive
 //! identically (ADR-0007 invariant 4). The state is the session's live view
 //! of its bundle configuration:
@@ -18,7 +18,7 @@ use std::fmt;
 use serde_json::{json, Map, Value};
 
 /// The mount-plan sections `/config` surfaces (donor minus `behaviors`:
-/// newtui's plan has no behavior-group layer).
+/// tui's plan has no behavior-group layer).
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum ConfigCategory {
     Context,

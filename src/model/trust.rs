@@ -1,6 +1,6 @@
 //! Trust resolution: mode → capability → allow/ask/deny (DESIGN-SPEC §4).
 //!
-//! Port of `src/amplifier_app_newtui/model/trust.py`. Semantics originate in
+//! Port of `src/amplifier_app_tui/model/trust.py`. Semantics originate in
 //! amplifier-app-cli `ui/governance.py` + `interaction_state.py`, collapsed to
 //! the five spec modes:
 //!

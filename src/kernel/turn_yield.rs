@@ -1,6 +1,6 @@
 //! Per-turn yield evidence from the normalized event stream.
 //!
-//! Port of `src/amplifier_app_newtui/kernel/turn_yield.py` (itself ported
+//! Port of `src/amplifier_app_tui/kernel/turn_yield.py` (itself ported
 //! from amplifier-app-cli `ui/turn_outcomes.py`): the `tests ✔` heuristic
 //! watches the turn's tool results for test-runner commands (pytest /
 //! npm test / …) and reports whether every one of them succeeded (exited

@@ -2,7 +2,7 @@
 //! checklist, rendered in the bottom strip's right column instead of the
 //! transcript.
 //!
-//! Port of `src/amplifier_app_newtui/ui/plan_panel.py`.
+//! Port of `src/amplifier_app_tui/ui/plan_panel.py`.
 //!
 //! Header: `Plan N/M` (`Plan` bright bold, counts dim). Rows: `✔` green
 //! done (dim text), `▶` orange bold in-progress (bright bold text), `○`

@@ -1,6 +1,6 @@
 //! Governance `tool:pre` hook: model.trust decisions → HookResults.
 //!
-//! Port of `src/amplifier_app_newtui/kernel/governance_hook.py`.
+//! Port of `src/amplifier_app_tui/kernel/governance_hook.py`.
 //!
 //! The single place trust gating happens (ADR-0007 resolution 1). Registered
 //! at high precedence (priority 1000 by default) so it runs before display
@@ -589,7 +589,7 @@ impl GovernanceHook {
     ) -> Box<dyn FnOnce() + Send> {
         let mut unregister_callbacks: Vec<Box<dyn FnOnce() + Send>> = Vec::new();
         for event in Self::EVENTS {
-            let name = format!("newtui-governance-{}", event.replace(':', "-"));
+            let name = format!("tui-governance-{}", event.replace(':', "-"));
             if let Some(unregister) = hooks.register(event, priority, &name) {
                 unregister_callbacks.push(unregister);
             }

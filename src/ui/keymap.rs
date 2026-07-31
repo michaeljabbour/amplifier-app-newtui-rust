@@ -1,6 +1,6 @@
 //! Keymap as data: one table feeding key dispatch AND footer hints.
 //!
-//! Port of `src/amplifier_app_newtui/ui/keymap.py` (itself after
+//! Port of `src/amplifier_app_tui/ui/keymap.py` (itself after
 //! amplifier-app-cli `ui/key_bindings_table.py`, after codex `keymap.rs`):
 //! every binding knows its key chord(s), its on-screen hint label, and the
 //! UI contexts it is active in. Because both the key handlers and the

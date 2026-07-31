@@ -1,6 +1,6 @@
 //! Agent lanes overlay strip (DESIGN-SPEC §8, §2 overlay strips).
 //!
-//! Port of `src/amplifier_app_newtui/ui/lanes_panel.py`.
+//! Port of `src/amplifier_app_tui/ui/lanes_panel.py`.
 //!
 //! A bordered strip docked ABOVE the composer, toggled by ctrl-t / `/tasks`:
 //!

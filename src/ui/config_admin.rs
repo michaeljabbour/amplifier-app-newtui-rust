@@ -1,6 +1,6 @@
 //! In-session `/config` UI controller (show/toggle/set/diff/save).
 //!
-//! Port of `src/amplifier_app_newtui/ui/config_admin.py`. The composer
+//! Port of `src/amplifier_app_tui/ui/config_admin.py`. The composer
 //! posts `/config ...` to [`manage`], which parses the argument line with
 //! the pure model router
 //! ([`crate::model::config::parse_config_command`]) and drives the runtime

@@ -13,7 +13,7 @@
 //! module's job: the app drains them via [`SteeringQueue::drain_steers`]
 //! and discards them (mockup: an unconsumed steer never becomes a turn).
 //!
-//! Port of `src/amplifier_app_newtui/kernel/steering.py`. The Python hook
+//! Port of `src/amplifier_app_tui/kernel/steering.py`. The Python hook
 //! is `async` only to satisfy the amplifier-core hook signature; its
 //! decision logic is synchronous and ports as a plain function.
 
@@ -107,7 +107,7 @@ impl StepBoundaryBridge {
     pub const DEFAULT_PRIORITY: i64 = 950;
 
     /// The wired hook name (Python passes it inline to `hooks.register`).
-    pub const HOOK_NAME: &'static str = "newtui-step-boundary-steering";
+    pub const HOOK_NAME: &'static str = "tui-step-boundary-steering";
 
     pub fn new(root_session_id: impl Into<String>, steering: SteeringQueue) -> Self {
         Self {
@@ -523,14 +523,14 @@ mod tests {
             vec![(
                 "provider:request".to_string(),
                 950,
-                "newtui-step-boundary-steering".to_string()
+                "tui-step-boundary-steering".to_string()
             )]
         );
         let unregistered = Arc::clone(&hooks.unregistered);
         unregister();
         assert_eq!(
             *unregistered.lock().unwrap(),
-            vec!["newtui-step-boundary-steering".to_string()]
+            vec!["tui-step-boundary-steering".to_string()]
         );
     }
 

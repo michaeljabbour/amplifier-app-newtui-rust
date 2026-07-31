@@ -1,6 +1,6 @@
 //! Footer status bar (DESIGN-SPEC §2 item 6).
 //!
-//! Port of `src/amplifier_app_newtui/ui/footer.py`.
+//! Port of `src/amplifier_app_tui/ui/footer.py`.
 //!
 //! Left segment: `mode <mode>` (mode color) `· <trust> · bundle <bundle> ·
 //! <model> · <session-short> · $<cost>` — segment text dim, the inline `·`
@@ -63,7 +63,7 @@ pub struct FooterState {
     /// single-slot badge did (backward compatible).
     pub native_modes: Vec<String>,
     /// Bundle name — painted with a `bundle ` label (story #4: the footer
-    /// speaks human; a bare `newtui` reads as noise).
+    /// speaks human; a bare `tui` reads as noise).
     pub bundle: String,
     /// Primary model id, already bare (`claude-fable-5`, no provider
     /// prefix) — its own dim part between the bundle and the session.

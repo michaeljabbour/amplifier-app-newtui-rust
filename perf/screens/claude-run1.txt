@@ -8,7 +8,7 @@
 │              ▘▘ ▝▝              │ Added Claude Opus 5 (`claude-opus-5`), now the default Opus model — 1M context, f… │
 │                                 │ Added `sandbox.network.strictAllowlist` setting to deny non-allowlisted hosts for… │
 │   Fable 5 · API Usage Billing   │ /release-notes for more                                                            │
-│   ~/dev/amplifier-app-newtui    │                                                                                    │
+│   ~/dev/amplifier-app-tui    │                                                                                    │
 ╰──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────╯
 
 

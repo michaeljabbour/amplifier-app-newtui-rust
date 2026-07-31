@@ -1,6 +1,6 @@
 //! Bounded Git snapshots for measuring per-turn file and diff yield.
 //!
-//! Port of `src/amplifier_app_newtui/kernel/git_yield.py` (itself ported
+//! Port of `src/amplifier_app_tui/kernel/git_yield.py` (itself ported
 //! from amplifier-app-cli `ui/git_yield.py`, the reference implementation
 //! for real-runtime turn outcomes). The runtime captures one snapshot
 //! before and one after each turn; the delta between them is the turn's

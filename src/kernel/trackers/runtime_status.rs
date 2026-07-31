@@ -12,7 +12,7 @@
 //! for its agents). Cost is computed per usage event by an injectable
 //! `cost_fn` (kept out of this module so pricing tables live in one place).
 //!
-//! Port of `src/amplifier_app_newtui/kernel/trackers/runtime_status.py`.
+//! Port of `src/amplifier_app_tui/kernel/trackers/runtime_status.py`.
 //! Python's `async def handle_event` hook is a synchronous method here (no
 //! async runtime in the crate); its `HookResult(action="continue")` return
 //! is mirrored minimally as a private struct — this tracker never blocks
@@ -326,7 +326,7 @@ impl RuntimeStatusTracker {
             let handler: HookHandler = Box::new(move |event, data| {
                 tracker.handle_event(event, data);
             });
-            let name = format!("newtui-runtime-status-{}", event.replace(':', "-"));
+            let name = format!("tui-runtime-status-{}", event.replace(':', "-"));
             if let Some(unregister) = hooks.register(event, handler, priority, &name) {
                 unregister_callbacks.push(unregister);
             }
@@ -558,7 +558,7 @@ mod tests {
 
     /// Rust-only plumbing check (the Python file pins the equivalent
     /// roundtrip on StreamStatusTracker only): every consumed event is
-    /// registered under its `newtui-runtime-status-*` name, registered
+    /// registered under its `tui-runtime-status-*` name, registered
     /// handlers actually feed `consume`, and the returned callback
     /// unregisters everything in reverse order.
     #[test]
@@ -600,7 +600,7 @@ mod tests {
             .registered
             .iter()
             .all(|(_, priority, _)| *priority == 55));
-        assert_eq!(hooks.registered[0].2, "newtui-runtime-status-prompt-submit");
+        assert_eq!(hooks.registered[0].2, "tui-runtime-status-prompt-submit");
 
         // Handlers feed consume (handle_event answers continue silently).
         let payload = obj(json!({"session_id": ROOT, "prompt": "go"}));
@@ -616,7 +616,7 @@ mod tests {
         assert_eq!(unregistered.len(), RuntimeStatusTracker::EVENTS.len());
         assert_eq!(
             unregistered.last().map(String::as_str),
-            Some("newtui-runtime-status-prompt-submit")
+            Some("tui-runtime-status-prompt-submit")
         );
     }
 }

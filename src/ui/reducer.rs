@@ -1,6 +1,6 @@
 //! The event reducer: normalized UIEvents → transcript blocks + host actions.
 //!
-//! Port of `src/amplifier_app_newtui/ui/reducer.py`.
+//! Port of `src/amplifier_app_tui/ui/reducer.py`.
 //!
 //! The app consumes the runtime's UIEvent queue and feeds every event to
 //! [`TranscriptReducer::handle`]. The reducer owns turn-shaped state (tool
@@ -2459,7 +2459,7 @@ impl<H: ReducerHost> TranscriptReducer<H> {
     /// transcript (design 2026-07-21 D1/D3).
     ///
     /// The printing `hooks-todo-display` is stripped under the TUI, so
-    /// newtui renders the list itself from the tool call's `todos` payload
+    /// tui renders the list itself from the tool call's `todos` payload
     /// (`create`/`update` ops carry the full list; `list` carries none).
     /// Root-session only: child ToolPre events are diverted before dispatch
     /// (see [`Self::is_foreign_turn_event`]).

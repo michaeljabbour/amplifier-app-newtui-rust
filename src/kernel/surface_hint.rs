@@ -23,7 +23,7 @@
 //! subagents render through the root's summary, not the terminal. Because it
 //! is app-level, it survives any bundle override.
 //!
-//! Ported from `src/amplifier_app_newtui/kernel/surface_hint.py`. The Python
+//! Ported from `src/amplifier_app_tui/kernel/surface_hint.py`. The Python
 //! hook is `async`; per the migration conventions the decision logic is
 //! synchronous here (no async runtime in the crate).
 
@@ -35,7 +35,7 @@ use crate::kernel::events::Payload;
 use crate::model::terminal::TerminalSurface;
 
 /// Metadata marker identifying the single managed surface-hint message.
-pub const SURFACE_HINT_SOURCE: &str = "newtui-surface-hint";
+pub const SURFACE_HINT_SOURCE: &str = "tui-surface-hint";
 
 /// Default registration priority for the surface-hint hook.
 pub const SURFACE_HINT_PRIORITY: i64 = 940;
@@ -201,7 +201,7 @@ impl<C: SurfaceHintContext> SurfaceHintInjector<C> {
         hooks: &mut dyn HookRegistry,
         priority: i64,
     ) -> Box<dyn FnOnce()> {
-        match hooks.register("provider:request", priority, "newtui-surface-hint") {
+        match hooks.register("provider:request", priority, "tui-surface-hint") {
             Some(unregister) => unregister,
             None => Box::new(|| {}),
         }
@@ -485,13 +485,13 @@ mod tests {
             vec![(
                 "provider:request".to_string(),
                 940,
-                "newtui-surface-hint".to_string()
+                "tui-surface-hint".to_string()
             )]
         );
         unregister();
         assert_eq!(
             *hooks.unregistered.borrow(),
-            vec!["newtui-surface-hint".to_string()]
+            vec!["tui-surface-hint".to_string()]
         );
     }
 

@@ -1,6 +1,6 @@
 //! SessionOpsController: the live in-session op surface (ADR-0007 seam).
 //!
-//! Port of `src/amplifier_app_newtui/ui/session_ops_controller.py`.
+//! Port of `src/amplifier_app_tui/ui/session_ops_controller.py`.
 //!
 //! The `/status /model /effort /compact /clear /tools /agents /diff /skills
 //! /skill /mcp /bundle` handlers used to live directly on the app; this

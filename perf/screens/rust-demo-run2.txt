@@ -1,4 +1,4 @@
-amplifier-app-newtui — Amplifier — ready — anchors — e07d                                                               
+amplifier-app-tui — Amplifier — ready — anchors — e07d                                                               
 
 
 

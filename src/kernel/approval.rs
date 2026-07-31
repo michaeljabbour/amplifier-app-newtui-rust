@@ -1,6 +1,6 @@
 //! ApprovalBroker: the app's ApprovalSystem implementation (ADR-0007 §Approvals).
 //!
-//! Port of `src/amplifier_app_newtui/kernel/approval.py` — a request broker
+//! Port of `src/amplifier_app_tui/kernel/approval.py` — a request broker
 //! with a FIFO of [`ApprovalTicket`]s. The Python kernel-facing contract is
 //! the 4-point-boundary signature
 //! `async request_approval(prompt, options, timeout, default) -> str`; here

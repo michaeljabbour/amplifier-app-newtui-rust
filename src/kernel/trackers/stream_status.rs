@@ -12,7 +12,7 @@
 //! non-text/thinking block types (and thinking when `show_thinking` is
 //! off) are hidden.
 //!
-//! Port of `src/amplifier_app_newtui/kernel/trackers/stream_status.py`.
+//! Port of `src/amplifier_app_tui/kernel/trackers/stream_status.py`.
 //! Divergences from the Python original, recorded honestly:
 //!
 //! - Python's async `handle_event` becomes a synchronous method (no async
@@ -265,7 +265,7 @@ impl StreamStatusTracker {
     ) -> Box<dyn FnOnce()> {
         let mut unregister_callbacks: Vec<Box<dyn FnMut()>> = Vec::new();
         for event in Self::EVENTS {
-            let name = format!("newtui-stream-status-{}", event.replace(':', "-"));
+            let name = format!("tui-stream-status-{}", event.replace(':', "-"));
             if let Some(unregister) = hooks.register(event, priority, &name) {
                 unregister_callbacks.push(unregister);
             }

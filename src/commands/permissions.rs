@@ -1,6 +1,6 @@
 //! `/permissions` — the trust-slot listing/editing model surface.
 //!
-//! Port of `src/amplifier_app_newtui/commands/permissions.py`.
+//! Port of `src/amplifier_app_tui/commands/permissions.py`.
 //!
 //! Mockup description: *edit trust slots: boundary, blocks, exceptions*.
 //! This module is the editable model behind that editor (DESIGN-SPEC §4/§6):

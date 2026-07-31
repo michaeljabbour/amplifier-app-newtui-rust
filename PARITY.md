@@ -25,7 +25,7 @@ row (NOT WIRED), not silently absorbed here.
 
 | Ref | Behavior | Status |
 |---|---|---|
-| §2-title | Title `amplifier-app-newtui — Amplifier — <state> — <bundle> — <session>`; orange `✳ ✦ ✧ ✦` spinner ~260ms while running; braille mirror in terminal chrome; state ladder | covered-by:ui/chrome::test_idle_title_exact_format, test_running_title_prefixes_spinner_and_cycles_frames, test_spinner_interval_is_260ms, test_native_terminal_title_uses_obvious_braille_spinner, test_title_state_text_updates_render |
+| §2-title | Title `amplifier-app-tui — Amplifier — <state> — <bundle> — <session>`; orange `✳ ✦ ✧ ✦` spinner ~260ms while running; braille mirror in terminal chrome; state ladder | covered-by:ui/chrome::test_idle_title_exact_format, test_running_title_prefixes_spinner_and_cycles_frames, test_spinner_interval_is_260ms, test_native_terminal_title_uses_obvious_braille_spinner, test_title_state_text_updates_render |
 | §2-order | Layout order title/transcript/notice/strips/composer/footer | covered-by:main::test_ui_snapshots_full_turn_renders_headless + test_ui_snapshots_footer_wraps_at_narrow_width (footer bottom row) |
 | §2-notice | Notice slot: transient right-aligned dim, auto-dismiss ~4s, single slot | covered-by:ui/notices::test_notice_shows_and_auto_dismisses, test_notice_is_single_slot_and_replaces, default_duration_is_notice_duration (4.0s pin) |
 | §2-strips | Overlay strips: palette / lanes+plan (plan hides <90 cols, footer carries Plan n/m) / rewind / queued / approval-replaces-composer | covered-by:widget suites (ui/palette, ui/lanes_panel, ui/plan_panel, ui/rewind_strip, ui/queued_strip, ui/approval_bar) + ui/footer::test_footer_paints_plan_count_in_left_segment |

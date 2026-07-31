@@ -1,6 +1,6 @@
 //! Prompt-injection shape detector for untrusted tool output (issue #100).
 //!
-//! Port of `src/amplifier_app_newtui/model/injection.py`. Pure, offline text
+//! Port of `src/amplifier_app_tui/model/injection.py`. Pure, offline text
 //! policy: no I/O, no network, no kernel dependencies — deterministic policy
 //! over strings. The kernel governance hook wires it onto `tool:post` /
 //! `tool:error` and turns a positive verdict into a data-only context note.

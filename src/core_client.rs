@@ -21,7 +21,7 @@ pub struct CoreClientRuntime {
 }
 
 impl CoreClientRuntime {
-    /// Spawn the backend `cmd` (e.g. `["uv", "run", "amplifier-newtui", "serve"]`) and wire
+    /// Spawn the backend `cmd` (e.g. `["uv", "run", "amplifier-tui", "serve"]`) and wire
     /// a reader thread that normalizes its event stream onto the app-loop queue.
     pub fn spawn(cmd: &[String], tx: Sender<Msg>) -> std::io::Result<Self> {
         let mut child = Command::new(&cmd[0])
@@ -165,7 +165,7 @@ mod tests {
             }
         }
         assert!(
-            boot_statuses.contains(&"loading · newtui".to_string())
+            boot_statuses.contains(&"loading · tui".to_string())
                 && boot_statuses.contains(&"installing package · tool-bash".to_string()),
             "boot.progress phases reached the splash (Python boot_progress text): {boot_statuses:?}"
         );
@@ -173,7 +173,7 @@ mod tests {
             app.ui.borrow().splash.is_none(),
             "splash dissolves on identity"
         );
-        assert_eq!(app.ui.borrow().bundle, "newtui");
+        assert_eq!(app.ui.borrow().bundle, "tui");
 
         app.submit_prompt("Add a health check endpoint");
 
@@ -462,7 +462,7 @@ mod tests {
     }
 
     /// LIVE end-to-end against the REAL Python backend (`uv run
-    /// amplifier-newtui serve`, which wraps RealRuntime → real model calls).
+    /// amplifier-tui serve`, which wraps RealRuntime → real model calls).
     /// Ignored by default so CI/normal runs never touch the network; run it
     /// explicitly with:
     ///
@@ -470,7 +470,7 @@ mod tests {
     ///
     /// Backend resolution: AMPLIFIER_SERVE_CMD wins (executed via `sh -c`
     /// from the current directory); otherwise the Python checkout from
-    /// AMPLIFIER_PY_CHECKOUT (or the sibling `../amplifier-app-newtui`) is
+    /// AMPLIFIER_PY_CHECKOUT (or the sibling `../amplifier-app-tui`) is
     /// `cd`-ed into and served via `uv run`. Skips loudly when neither is
     /// available.
     #[test]
@@ -480,17 +480,17 @@ mod tests {
             vec!["/bin/sh".to_string(), "-c".to_string(), serve_cmd]
         } else {
             let checkout = crate::py_checkout();
-            if !checkout.join("src/amplifier_app_newtui").is_dir() {
+            if !checkout.join("src/amplifier_app_tui").is_dir() {
                 eprintln!(
                     "SKIPPING live_serve_end_to_end: Python checkout not found at {} — \
 set AMPLIFIER_PY_CHECKOUT (or AMPLIFIER_SERVE_CMD), or clone \
-amplifier-app-newtui as a sibling of this repo",
+amplifier-app-tui as a sibling of this repo",
                     checkout.display()
                 );
                 return;
             }
             let shell = format!(
-                "cd '{}' && exec uv run amplifier-newtui serve",
+                "cd '{}' && exec uv run amplifier-tui serve",
                 checkout.display()
             );
             vec!["/bin/sh".to_string(), "-c".to_string(), shell]

@@ -17,7 +17,7 @@
 //!
 //! Runnable standalone: [`run_standalone`] prints a plain-text report
 //! and returns an exit code (0 = no findings, 1 = findings) so the
-//! integrator can wire `amplifier-newtui doctor` straight to it.
+//! integrator can wire `amplifier-tui doctor` straight to it.
 //!
 //! Python's `check_install` probes `importlib.metadata`, which has no
 //! Rust equivalent — the install probe is injected instead (mirroring how
@@ -29,8 +29,8 @@ use crate::commands::improve::ApprovalTally;
 use crate::model::blocks::{DoctorBlock, DoctorFinding};
 use crate::model::formatting::format_tokens_compact;
 
-pub const PACKAGE_NAME: &str = "amplifier-app-newtui";
-pub const EXECUTABLE_NAME: &str = "amplifier-newtui";
+pub const PACKAGE_NAME: &str = "amplifier-app-tui";
+pub const EXECUTABLE_NAME: &str = "amplifier-tui";
 
 pub const UNUSED_MCP_THRESHOLD_DAYS: f64 = 30.0;
 /// Identical read-only approvals this session/week before /doctor flags
@@ -325,7 +325,7 @@ pub fn build_doctor_block(block_id: &str, report: &DoctorReport) -> DoctorBlock 
 
 // --- standalone CLI surface ---------------------------------------------
 
-/// Plain-text report for the `amplifier-newtui doctor` subcommand.
+/// Plain-text report for the `amplifier-tui doctor` subcommand.
 pub fn render_text(report: &DoctorReport) -> String {
     let mut lines = vec![
         format!("{EXECUTABLE_NAME} doctor"),
@@ -371,7 +371,7 @@ mod tests {
     /// Stand-in for Python's real `importlib.metadata` probe: the package
     /// under its real distribution name resolves; anything else does not.
     fn fake_install_probe(package: &str) -> bool {
-        package == "amplifier-app-newtui"
+        package == "amplifier-app-tui"
     }
 
     /// Test mirror of `kernel.updater.AnchorsStatus` (not yet ported to the
@@ -426,7 +426,7 @@ mod tests {
                     let remote = first8(self.remote_commit.as_deref().unwrap_or("unknown"));
                     format!(
                         "anchors (@{ref}) is behind upstream · {cached} → {remote} · \
-                         run `amplifier-newtui update`"
+                         run `amplifier-tui update`"
                     )
                 }
                 Some(false) => {
@@ -468,9 +468,9 @@ mod tests {
     /// Pins `test_check_install_healthy_and_broken`.
     #[test]
     fn test_check_install_healthy_and_broken() {
-        assert!(check_install("amplifier-app-newtui", &fake_install_probe).ok);
+        assert!(check_install("amplifier-app-tui", &fake_install_probe).ok);
         assert_eq!(
-            check_install("amplifier-app-newtui", &fake_install_probe).message,
+            check_install("amplifier-app-tui", &fake_install_probe).message,
             "install healthy"
         );
         let broken = check_install("definitely-not-a-package-xyz", &fake_install_probe);
@@ -635,7 +635,7 @@ mod tests {
             mcp_stats: &[],
             approval_tallies: &[],
             settings_paths: &[],
-            package: "amplifier-app-newtui",
+            package: "amplifier-app-tui",
             executable: "python3",
             anchors_status: Some(&stale),
             probe_installed: &fake_install_probe,
@@ -698,7 +698,7 @@ mod tests {
             mcp_stats: &[],
             approval_tallies: &[],
             settings_paths: &[tmp.path().join("settings.yaml")],
-            package: "amplifier-app-newtui",
+            package: "amplifier-app-tui",
             executable: "python3",
             anchors_status: None,
             probe_installed: &fake_install_probe,
@@ -722,7 +722,7 @@ mod tests {
         };
         let text = render_text(&report);
         let lines: Vec<&str> = text.lines().collect();
-        assert_eq!(lines[0], "amplifier-newtui doctor");
+        assert_eq!(lines[0], "amplifier-tui doctor");
         assert!(lines.contains(&"Doctor  1 finding · nothing changed yet"));
         assert!(lines.contains(&"  ✔ install healthy · PATH clean · settings parse"));
         assert!(lines.contains(&"  1 2 MCP servers unused in 30 days · cost 4.1k tok/session"));
@@ -740,7 +740,7 @@ mod tests {
                 mcp_stats: &dead,
                 approval_tallies: &[],
                 settings_paths: &settings_paths,
-                package: "amplifier-app-newtui",
+                package: "amplifier-app-tui",
                 executable: "python3",
                 anchors_status: None,
                 probe_installed: &fake_install_probe,
@@ -748,7 +748,7 @@ mod tests {
             &mut |text| printed.push(text.to_string()),
         );
         assert_eq!(code, 1);
-        assert!(printed[0].contains("amplifier-newtui doctor"));
+        assert!(printed[0].contains("amplifier-tui doctor"));
         assert!(printed[0].contains("✔"));
 
         printed.clear();
@@ -757,7 +757,7 @@ mod tests {
                 mcp_stats: &[],
                 approval_tallies: &[],
                 settings_paths: &settings_paths,
-                package: "amplifier-app-newtui",
+                package: "amplifier-app-tui",
                 executable: "python3",
                 anchors_status: None,
                 probe_installed: &fake_install_probe,

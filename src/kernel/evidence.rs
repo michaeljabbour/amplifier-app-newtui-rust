@@ -9,7 +9,7 @@
 //! turn's tool calls in order — rendering as the mockup's
 //! `¹ "quote" → <tool call>` block.
 //!
-//! Port of `src/amplifier_app_newtui/kernel/evidence.py`.
+//! Port of `src/amplifier_app_tui/kernel/evidence.py`.
 
 use serde_json::{Map, Value};
 

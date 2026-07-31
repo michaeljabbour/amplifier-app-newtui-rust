@@ -51,7 +51,7 @@ expensive ones.
 | rust-demo | 577 † | 4.2 | 1 953 | scripted demo; turn includes 1 approval round-trip |
 | rust-mock | 578 † | 21.1 | — | binary 4 MB + `serve_mock.py` python child ~17 MB |
 | py-demo (Textual) | 1 639 | 89.5 | 9 563 | run 1 was 3 345 ms (first-touch); turn is a *different, longer* demo script with no approval |
-| rust-live | 569 † (UI) / 33 756 (session) | 229.7 | n/a | UI interactive at floor; `session_started` wire event at 33.8 s (single run; includes `uv run amplifier-newtui serve` + amplifier core boot) |
+| rust-live | 569 † (UI) / 33 756 (session) | 229.7 | n/a | UI interactive at floor; `session_started` wire event at 33.8 s (single run; includes `uv run amplifier-tui serve` + amplifier core boot) |
 | py-live | 1 587 (UI) / 18 349 (session) | 242.3 | n/a | composer draws at 1.6 s; model/session identity in footer at 18.3 s (single run) |
 | amplifier-cli | 14 929 | 218.7 | n/a | reference point only; time to "Amplifier Interactive Session" banner |
 | codex | 940 ‡ | 49.5 ‡ | n/a | reference point only; **time-to-update-gate**, not full UI (see notes) |

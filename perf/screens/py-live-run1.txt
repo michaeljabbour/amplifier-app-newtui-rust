@@ -1,4 +1,4 @@
-                               amplifier-app-newtui — Amplifier — ready — newtui — 39df6c                               
+                               amplifier-app-tui — Amplifier — ready — tui — 39df6c                               
                                                                                                                         
                                                                                                                         
                                                                                                                         
@@ -32,5 +32,5 @@
                                                                                                                         
                                                                                                                         
 █ [auto] ❯ Message Amplifier…  ( ↑ history · ctrl+j newline · enter send · / commands )                                 
- mode auto · auto read,write · asks if risky · bundle newtui · claude-fable-5 · 39df6c · $0.00                          
+ mode auto · auto read,write · asks if risky · bundle tui · claude-fable-5 · 39df6c · $0.00                          
                                                                 ↑ history · ctrl+j newline · ctrl-r rewind · / commands 

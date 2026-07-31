@@ -1,6 +1,6 @@
 //! Provider usage → Decimal cost, plus session/turn accounting.
 //!
-//! Port of `src/amplifier_app_newtui/kernel/cost.py`:
+//! Port of `src/amplifier_app_tui/kernel/cost.py`:
 //!
 //! - **Decimal end to end** (money is never a float here).
 //! - **Offline by default**: the fallback pricing table is the default;
@@ -517,7 +517,7 @@ fn add_cost(total: &mut Option<Decimal>, usage: &ProviderResponseUsage, pricing:
 /// `events_path` is a `ui-events.jsonl` (or pre-rename `events.jsonl`).
 /// Reads line-by-line (events files can be large) with a substring
 /// pre-filter; foreign records (hooks-logging's colon-named hook events)
-/// carry no `kind` and are skipped. Older NewTUI logs wrote the same
+/// carry no `kind` and are skipped. Older TUI logs wrote the same
 /// usage record before every block in one response; the following
 /// `content_block_end` identifies whether that record belongs to the
 /// response's final block. Standalone provider usage records retain
@@ -1522,12 +1522,12 @@ mod tests {
             let delta = (cost - d(expected)).abs();
             assert!(
                 delta <= tolerance,
-                "{provider}/{model}: newtui ${cost} vs app-cli ${expected} (Δ={delta})"
+                "{provider}/{model}: tui ${cost} vs app-cli ${expected} (Δ={delta})"
             );
         }
     }
 
-    /// app-cli passes provider explicitly; newtui may infer it from the
+    /// app-cli passes provider explicitly; tui may infer it from the
     /// model name — both paths must price identically for the fixtures.
     #[test]
     fn test_provider_inference_matches_explicit_provider() {
@@ -1552,11 +1552,11 @@ mod tests {
     /// Skips gracefully when the Python source is absent.
     #[test]
     fn test_embedded_fallback_pricing_matches_python_source() {
-        let py_path = crate::py_checkout().join("src/amplifier_app_newtui/kernel/cost.py");
+        let py_path = crate::py_checkout().join("src/amplifier_app_tui/kernel/cost.py");
         if !py_path.is_file() {
             eprintln!(
                 "SKIPPING drift canary: Python cost.py not found at {} — set \
-AMPLIFIER_PY_CHECKOUT or clone amplifier-app-newtui as a sibling of this repo",
+AMPLIFIER_PY_CHECKOUT or clone amplifier-app-tui as a sibling of this repo",
                 py_path.display()
             );
             return;

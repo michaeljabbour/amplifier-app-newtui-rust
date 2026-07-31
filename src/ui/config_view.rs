@@ -7,7 +7,7 @@
 //! marker, bright-bold header, dim/teal detail). Pure and widget-free so
 //! they unit-test as span tuples.
 //!
-//! Port of `src/amplifier_app_newtui/ui/config_view.py`.
+//! Port of `src/amplifier_app_tui/ui/config_view.py`.
 
 use crate::model::blocks::{Segment, StyleToken};
 use crate::model::config::{ConfigChange, ConfigItem, ConfigSnapshotView, CONFIG_CATEGORIES};

@@ -4,7 +4,7 @@
 //! chord names and dispatch through the assembled `App` (keymap contexts,
 //! composer semantics, approval bar, ESC_CHAIN).
 
-use amplifier_newtui_rs::{app, core_client, message, protocol, runtime, ui};
+use amplifier_tui_rs::{app, core_client, message, protocol, runtime, ui};
 
 use app::{App, DemoAdapter};
 use core_client::CoreClientRuntime;
@@ -118,7 +118,7 @@ fn main() -> io::Result<()> {
             Msg::Rt(ev) => {
                 if matches!(
                     ev,
-                    amplifier_newtui_rs::protocol::WireEvent::SessionStarted { .. }
+                    amplifier_tui_rs::protocol::WireEvent::SessionStarted { .. }
                 ) {
                     perf.mark("session_started");
                 }
@@ -168,8 +168,8 @@ fn resume_hint(session_id: &str) -> Option<String> {
         return None;
     }
     Some(format!(
-        "resume this session: amplifier-newtui resume {session_id}\n\
-         list sessions:       amplifier-newtui sessions"
+        "resume this session: amplifier-tui resume {session_id}\n\
+         list sessions:       amplifier-tui sessions"
     ))
 }
 
@@ -230,7 +230,7 @@ fn demo_app(tx: &Sender<Msg>, kitty_protocol: bool, initial_mode: Option<&str>) 
     demo_app_with(tx, kitty_protocol, initial_mode, false)
 }
 
-/// The full `--demo` composition (Python `NewTuiApp(DemoRuntimeAdapter())`):
+/// The full `--demo` composition (Python `TuiApp(DemoRuntimeAdapter())`):
 /// the real scripted engine ([`ScriptedDemoRuntime`], the `kernel/demo.py`
 /// port) behind [`DemoAdapter`], with the script's step-boundary hooks wired
 /// to the live app — steer consumption, the LIVE mode gate, and the
@@ -372,15 +372,15 @@ fn serve_flag_args(flags: &LaunchFlags) -> Vec<String> {
     args
 }
 
-/// The Python `amplifier-app-newtui` checkout whose REAL `serve` backend is
+/// The Python `amplifier-app-tui` checkout whose REAL `serve` backend is
 /// runnable via `uv run --project`: `AMPLIFIER_PY_CHECKOUT` when set, else
-/// the sibling `../amplifier-app-newtui` next to this crate (see
-/// [`amplifier_newtui_rs::py_checkout`]). Only a directory that actually
-/// contains `src/amplifier_app_newtui` qualifies — anything else falls
-/// through to the installed `amplifier-newtui` on PATH.
+/// the sibling `../amplifier-app-tui` next to this crate (see
+/// [`amplifier_tui_rs::py_checkout`]). Only a directory that actually
+/// contains `src/amplifier_app_tui` qualifies — anything else falls
+/// through to the installed `amplifier-tui` on PATH.
 fn repo_serve_root() -> Option<std::path::PathBuf> {
-    let root = amplifier_newtui_rs::py_checkout();
-    root.join("src/amplifier_app_newtui")
+    let root = amplifier_tui_rs::py_checkout();
+    root.join("src/amplifier_app_tui")
         .is_dir()
         .then_some(root)
 }
@@ -388,9 +388,9 @@ fn repo_serve_root() -> Option<std::path::PathBuf> {
 /// The backend to spawn for the default (core-client) runtime, with the
 /// launch flags appended, mirroring Python's launch order: an explicit
 /// `AMPLIFIER_SERVE_CMD` wins; otherwise the REAL `uv run --project
-/// <checkout> amplifier-newtui serve` backend when a Python checkout is
-/// found (`AMPLIFIER_PY_CHECKOUT`, else the sibling `../amplifier-app-newtui`
-/// — real session by default); otherwise the installed `amplifier-newtui
+/// <checkout> amplifier-tui serve` backend when a Python checkout is
+/// found (`AMPLIFIER_PY_CHECKOUT`, else the sibling `../amplifier-app-tui`
+/// — real session by default); otherwise the installed `amplifier-tui
 /// serve` from PATH. There is no
 /// scripted fallback: if the command cannot spawn, the boot-failure
 /// diagnosis renders (never a silent demo or mock).
@@ -414,13 +414,13 @@ fn resolve_backend(
             "run".to_string(),
             "--project".to_string(),
             root.display().to_string(),
-            "amplifier-newtui".to_string(),
+            "amplifier-tui".to_string(),
             "serve".to_string(),
         ];
         cmd.extend(serve_flag_args(flags));
         return cmd;
     }
-    let mut cmd = vec!["amplifier-newtui".to_string(), "serve".to_string()];
+    let mut cmd = vec!["amplifier-tui".to_string(), "serve".to_string()];
     cmd.extend(serve_flag_args(flags));
     cmd
 }
@@ -482,14 +482,14 @@ fn restore_terminal(terminal: &mut Terminal<CrosstermBackend<Stdout>>) -> io::Re
 #[cfg(test)]
 mod tests {
     use super::*;
-    use amplifier_newtui_rs::kernel::events as ev;
-    use amplifier_newtui_rs::model::queues::{LaneSteeringQueue, NeedsYouQueue, SteeringQueue};
-    use amplifier_newtui_rs::model::terminal::TerminalSurface;
-    use amplifier_newtui_rs::model::trust::DenialLog;
-    use amplifier_newtui_rs::protocol::WireEvent;
-    use amplifier_newtui_rs::ui::app_support::QUEUED_NOTICE;
-    use amplifier_newtui_rs::ui::footer::{footer_left_text, footer_right_text, footer_wrap};
-    use amplifier_newtui_rs::ui::runtime_adapter::{RuntimeAdapter, RuntimeAdapterBase};
+    use amplifier_tui_rs::kernel::events as ev;
+    use amplifier_tui_rs::model::queues::{LaneSteeringQueue, NeedsYouQueue, SteeringQueue};
+    use amplifier_tui_rs::model::terminal::TerminalSurface;
+    use amplifier_tui_rs::model::trust::DenialLog;
+    use amplifier_tui_rs::protocol::WireEvent;
+    use amplifier_tui_rs::ui::app_support::QUEUED_NOTICE;
+    use amplifier_tui_rs::ui::footer::{footer_left_text, footer_right_text, footer_wrap};
+    use amplifier_tui_rs::ui::runtime_adapter::{RuntimeAdapter, RuntimeAdapterBase};
     use ratatui::backend::TestBackend;
     use rust_decimal::Decimal;
     use serde_json::{json, Map, Value};
@@ -506,7 +506,7 @@ mod tests {
     impl TestAdapter {
         fn new(ops: Rc<RefCell<Vec<String>>>) -> Self {
             let mut base = RuntimeAdapterBase::new();
-            base.bundle_name = "newtui".into();
+            base.bundle_name = "tui".into();
             base.model_name = "claude-sonnet-4-5".into();
             base.session_short = "core-01".into();
             Self { base, ops }
@@ -555,7 +555,7 @@ mod tests {
                 .borrow_mut()
                 .push(format!("decision:{decision_id}:{answer}"));
         }
-        fn config_view(&mut self) -> amplifier_newtui_rs::model::config::ConfigSnapshotView {
+        fn config_view(&mut self) -> amplifier_tui_rs::model::config::ConfigSnapshotView {
             RuntimeAdapter::config_view(&mut self.base)
         }
         fn config_toggle(&mut self, c: &str, n: &str, e: bool) -> (bool, String) {
@@ -564,7 +564,7 @@ mod tests {
         fn config_set(&mut self, p: &str, v: &str) -> (bool, String) {
             RuntimeAdapter::config_set(&mut self.base, p, v)
         }
-        fn config_diff(&mut self) -> Vec<amplifier_newtui_rs::model::config::ConfigChange> {
+        fn config_diff(&mut self) -> Vec<amplifier_tui_rs::model::config::ConfigChange> {
             RuntimeAdapter::config_diff(&mut self.base)
         }
         fn config_save(&mut self, scope: &str) -> (bool, String) {
@@ -1198,7 +1198,7 @@ status body, wired it into the router, and covered it with a test.";
     /// Plain text of every transcript block's spans/summary (assertions over
     /// durable content that the 100-col frame may wrap).
     fn transcript_text(app: &App) -> String {
-        use amplifier_newtui_rs::model::blocks::TranscriptBlock;
+        use amplifier_tui_rs::model::blocks::TranscriptBlock;
         app.ui
             .borrow()
             .transcript
@@ -1229,7 +1229,7 @@ status body, wired it into the router, and covered it with a test.";
     // kernel.demo.build_answer(denied=False) at the spec's cumulative cost.
     #[test]
     fn test_flow_demo_scripted_turn_end_to_end() {
-        use amplifier_newtui_rs::ui::demo_wiring::{
+        use amplifier_tui_rs::ui::demo_wiring::{
             build_answer, demo_turn_by_key, TurnKey, PYTEST_APPROVAL_PROMPT,
         };
         let (tx, rx) = channel::<Msg>();
@@ -1299,7 +1299,7 @@ status body, wired it into the router, and covered it with a test.";
         app: &App,
         width: u16,
         height: u16,
-    ) -> amplifier_newtui_rs::ui::FrameLayout {
+    ) -> amplifier_tui_rs::ui::FrameLayout {
         let _ = draw_text(app, width, height);
         app.layout.borrow().clone()
     }
@@ -1309,7 +1309,7 @@ status body, wired it into the router, and covered it with a test.";
     // in place (same block id); a second click collapses it.
     #[test]
     fn test_tool_line_click_toggles_body_in_place() {
-        use amplifier_newtui_rs::model::blocks::{ToolLine, TranscriptBlock};
+        use amplifier_tui_rs::model::blocks::{ToolLine, TranscriptBlock};
         let (mut app, _ops) = test_app();
         let tool = ToolLine {
             body: vec!["$ pytest -q".into(), "42 passed".into()],
@@ -1385,7 +1385,7 @@ status body, wired it into the router, and covered it with a test.";
     // runs the same action as ctrl+y — the needs-you listing mounts.
     #[test]
     fn test_footer_badge_shows_and_click_posts_message() {
-        use amplifier_newtui_rs::model::queues::DeferOptions;
+        use amplifier_tui_rs::model::queues::DeferOptions;
         let (mut app, _ops) = test_app();
         let _ = app
             .needs_you
@@ -1422,7 +1422,7 @@ status body, wired it into the router, and covered it with a test.";
     }
 
     fn park_heredoc_decision(app: &App) -> String {
-        use amplifier_newtui_rs::model::queues::DeferOptions;
+        use amplifier_tui_rs::model::queues::DeferOptions;
         let raw = heredoc_command();
         let item = app
             .needs_you
@@ -1445,7 +1445,7 @@ status body, wired it into the router, and covered it with a test.";
     // decision: …`, and routes the additive `decision` op to the runtime.
     #[test]
     fn test_needs_you_number_key_resolves_decision_and_sends_op() {
-        use amplifier_newtui_rs::model::blocks::TranscriptBlock;
+        use amplifier_tui_rs::model::blocks::TranscriptBlock;
         let (mut app, ops) = test_app();
         let decision_id = park_heredoc_decision(&app);
         app.on_key("ctrl+y"); // mounts the listing (compact digest row)
@@ -1533,7 +1533,7 @@ status body, wired it into the router, and covered it with a test.";
     // flat, so drilling widens the visible-row window (never a tree).
     #[test]
     fn test_plan_drilldown_key_cycles_rows_and_notices() {
-        use amplifier_newtui_rs::model::blocks::{TodoItem, TodoStatus};
+        use amplifier_tui_rs::model::blocks::{TodoItem, TodoStatus};
         let (mut app, _ops) = test_app();
         // Hidden panel: honest no-op notice.
         app.on_key("ctrl+n");
@@ -1601,7 +1601,7 @@ status body, wired it into the router, and covered it with a test.";
     // re-arms it only once the view is back at the bottom.
     #[test]
     fn test_wheel_up_releases_follow_and_wheel_down_at_bottom_rearms() {
-        use amplifier_newtui_rs::model::blocks::{Answer, Segment};
+        use amplifier_tui_rs::model::blocks::{Answer, Segment};
         let (mut app, _ops) = test_app();
         reach_approval(&mut app);
         app.on_key("enter");
@@ -1714,7 +1714,7 @@ status body, wired it into the router, and covered it with a test.";
     /// Append a few answer rows and return the transcript rect plus the
     /// screen y of the first block's first painted line.
     fn seed_selection_rows(app: &mut App) -> (ratatui::layout::Rect, u16) {
-        use amplifier_newtui_rs::model::blocks::{Answer, Segment};
+        use amplifier_tui_rs::model::blocks::{Answer, Segment};
         for index in 0..4 {
             let answer = Answer::new(
                 format!("sel-{index}"),
@@ -1971,7 +1971,7 @@ status body, wired it into the router, and covered it with a test.";
     // painted highlight alike.
     #[test]
     fn test_column_ranged_selection_wide_glyph_boundary() {
-        use amplifier_newtui_rs::model::blocks::{Answer, Segment};
+        use amplifier_tui_rs::model::blocks::{Answer, Segment};
         use ratatui::style::Modifier;
         let (mut app, _ops) = test_app();
         let answer = Answer::new("wide-0", vec![Segment::new("你好 ok")]);
@@ -2053,7 +2053,7 @@ status body, wired it into the router, and covered it with a test.";
 
         app.handle_wire(WireEvent::SessionStarted {
             session_id: "core-0123456".into(),
-            bundle: "newtui".into(),
+            bundle: "tui".into(),
             model: "claude-sonnet-4-5".into(),
         });
         assert!(
@@ -2080,7 +2080,7 @@ status body, wired it into the router, and covered it with a test.";
     }
 
     /// Python `announce_boot_failure`'s exact hint line.
-    const DOCTOR_HINT: &str = "Check provider setup with `amplifier-newtui doctor`, or run \
+    const DOCTOR_HINT: &str = "Check provider setup with `amplifier-tui doctor`, or run \
 `--demo` for a credential-free UI. Press ctrl+d to quit.";
 
     /// The rendered frame with all wrapping/padding whitespace collapsed —
@@ -2117,9 +2117,9 @@ status body, wired it into the router, and covered it with a test.";
     #[test]
     fn test_launch_flags_assemble_backend_command() {
         let argv: Vec<String> = [
-            "amplifier-newtui-rs",
+            "amplifier-tui-rs",
             "--bundle",
-            "newtui",
+            "tui",
             "-p",
             "anthropic",
             "-m",
@@ -2135,7 +2135,7 @@ status body, wired it into the router, and covered it with a test.";
         assert_eq!(
             flags,
             LaunchFlags {
-                bundle: Some("newtui".into()),
+                bundle: Some("tui".into()),
                 provider: Some("anthropic".into()),
                 model: Some("claude-x".into()),
                 mode: Some("plan".into()),
@@ -2144,7 +2144,7 @@ status body, wired it into the router, and covered it with a test.";
         );
         let forwarded = [
             "--bundle",
-            "newtui",
+            "tui",
             "--provider",
             "anthropic",
             "--model",
@@ -2156,8 +2156,8 @@ status body, wired it into the router, and covered it with a test.";
         ];
 
         // AMPLIFIER_SERVE_CMD wins, with the flags appended to it too.
-        let cmd = resolve_backend(Some("uv run amplifier-newtui serve"), None, &flags);
-        let expected: Vec<&str> = ["uv", "run", "amplifier-newtui", "serve"]
+        let cmd = resolve_backend(Some("uv run amplifier-tui serve"), None, &flags);
+        let expected: Vec<&str> = ["uv", "run", "amplifier-tui", "serve"]
             .into_iter()
             .chain(forwarded)
             .collect();
@@ -2170,7 +2170,7 @@ status body, wired it into the router, and covered it with a test.";
             "run",
             "--project",
             "/checkout",
-            "amplifier-newtui",
+            "amplifier-tui",
             "serve",
         ]
         .into_iter()
@@ -2178,22 +2178,22 @@ status body, wired it into the router, and covered it with a test.";
         .collect();
         assert_eq!(cmd, expected);
 
-        // No checkout → the installed `amplifier-newtui serve` from PATH.
+        // No checkout → the installed `amplifier-tui serve` from PATH.
         // NEVER a scripted/mock stand-in: a spawn failure runs the
         // boot-failure diagnosis instead.
         let cmd = resolve_backend(None, None, &LaunchFlags::default());
-        assert_eq!(cmd, ["amplifier-newtui", "serve"]);
+        assert_eq!(cmd, ["amplifier-tui", "serve"]);
     }
 
     /// `repo_serve_root` resolves the Python checkout through
     /// `AMPLIFIER_PY_CHECKOUT` and only qualifies directories that actually
-    /// contain `src/amplifier_app_newtui`. (This is the only test in this
+    /// contain `src/amplifier_app_tui`. (This is the only test in this
     /// binary that touches the env var, so no cross-test race — the lib's
     /// drift-canary tests run in a separate test binary/process.)
     #[test]
     fn test_repo_serve_root_env_checkout_resolution() {
         let real = tempfile::tempdir().unwrap();
-        std::fs::create_dir_all(real.path().join("src/amplifier_app_newtui")).unwrap();
+        std::fs::create_dir_all(real.path().join("src/amplifier_app_tui")).unwrap();
         std::env::set_var("AMPLIFIER_PY_CHECKOUT", real.path());
         assert_eq!(repo_serve_root(), Some(real.path().to_path_buf()));
 
@@ -2219,7 +2219,7 @@ status body, wired it into the router, and covered it with a test.";
         app.boot();
         assert!(app.ui.borrow().splash.is_some(), "splash up while booting");
         app.handle_wire(WireEvent::Error {
-            error: "backend spawn failed (amplifier-newtui: No such file or directory)".into(),
+            error: "backend spawn failed (amplifier-tui: No such file or directory)".into(),
             error_type: "SpawnError".into(),
         });
         assert!(app.ui.borrow().splash.is_none(), "splash dismissed");
@@ -2231,7 +2231,7 @@ status body, wired it into the router, and covered it with a test.";
         assert!(
             text.contains(
                 "⊘ session failed to start · backend spawn failed \
-(amplifier-newtui: No such file or directory)"
+(amplifier-tui: No such file or directory)"
             ),
             "spawn diagnosis:\n{text}"
         );
@@ -2301,7 +2301,7 @@ status body, wired it into the router, and covered it with a test.";
         // AMPLIFIER_SERVE_CMD runs in a cwd with no Python project) must
         // surface in the diagnosis, capped to the last 3 lines.
         app.on_boot_chatter("warming up");
-        app.on_boot_chatter("error: Failed to spawn: `amplifier-newtui`");
+        app.on_boot_chatter("error: Failed to spawn: `amplifier-tui`");
         app.on_boot_chatter("Caused by: No such file or directory (os error 2)");
         app.on_boot_chatter("exited with code 2");
         app.on_backend_exited();
@@ -2318,7 +2318,7 @@ status body, wired it into the router, and covered it with a test.";
         assert!(text.contains(DOCTOR_HINT), "doctor hint:\n{text}");
         assert!(
             text.contains("backend said: ")
-                && text.contains("error: Failed to spawn: `amplifier-newtui`")
+                && text.contains("error: Failed to spawn: `amplifier-tui`")
                 && text.contains("os error 2"),
             "stderr tail rendered:\n{text}"
         );
@@ -2472,7 +2472,7 @@ status body, wired it into the router, and covered it with a test.";
     // band at MOTION_INTERVAL_SECONDS while a turn runs.
     #[test]
     fn test_working_label_shimmer_advances_on_the_tick_clock() {
-        use amplifier_newtui_rs::ui::transcript::MOTION_INTERVAL_SECONDS;
+        use amplifier_tui_rs::ui::transcript::MOTION_INTERVAL_SECONDS;
 
         let (mut app, _ops) = test_app();
         app.handle_wire(prompt_submit("long provider call"));
@@ -2484,7 +2484,7 @@ status body, wired it into the router, and covered it with a test.";
                 .display_blocks(now)
                 .iter()
                 .find_map(|block| match block {
-                    amplifier_newtui_rs::model::blocks::TranscriptBlock::WorkingStatus(w) => {
+                    amplifier_tui_rs::model::blocks::TranscriptBlock::WorkingStatus(w) => {
                         Some(w.motion_frame)
                     }
                     _ => None,
@@ -2493,7 +2493,7 @@ status body, wired it into the router, and covered it with a test.";
         };
 
         // Anchor past the process clock so every cadence gate is due.
-        let base = amplifier_newtui_rs::app::monotonic() + 1000.0;
+        let base = amplifier_tui_rs::app::monotonic() + 1000.0;
         app.tick_at(base);
         let first = motion_at(&app, base);
         let step = MOTION_INTERVAL_SECONDS + 0.001;
@@ -2525,7 +2525,7 @@ status body, wired it into the router, and covered it with a test.";
         );
         app.handle_wire(WireEvent::SessionStarted {
             session_id: "core-0123456789abcdef".into(),
-            bundle: "newtui".into(),
+            bundle: "tui".into(),
             model: "claude-sonnet-4-5".into(),
         });
         assert_eq!(
@@ -2536,8 +2536,8 @@ status body, wired it into the router, and covered it with a test.";
         assert_eq!(
             resume_hint(&app.resume_session_id()).as_deref(),
             Some(
-                "resume this session: amplifier-newtui resume core-0123456789abcdef\n\
-                 list sessions:       amplifier-newtui sessions"
+                "resume this session: amplifier-tui resume core-0123456789abcdef\n\
+                 list sessions:       amplifier-tui sessions"
             )
         );
     }
@@ -2563,7 +2563,7 @@ status body, wired it into the router, and covered it with a test.";
     fn blocks_of(
         app: &App,
         kind: &str,
-    ) -> Vec<amplifier_newtui_rs::model::blocks::TranscriptBlock> {
+    ) -> Vec<amplifier_tui_rs::model::blocks::TranscriptBlock> {
         app.ui
             .borrow()
             .transcript
@@ -2594,8 +2594,8 @@ status body, wired it into the router, and covered it with a test.";
     // turn rule t1).
     #[test]
     fn test_demo_boot_banner_seed_and_typed_turn() {
-        use amplifier_newtui_rs::model::blocks::TranscriptBlock;
-        use amplifier_newtui_rs::ui::demo_wiring::{DEMO_BANNER, SEED_PROMPT};
+        use amplifier_tui_rs::model::blocks::TranscriptBlock;
+        use amplifier_tui_rs::ui::demo_wiring::{DEMO_BANNER, SEED_PROMPT};
         let (app, _rx) = demo_seed_done();
         let blocks = app.ui.borrow().transcript.blocks();
         let TranscriptBlock::SessionBanner(banner) = &blocks[0] else {
@@ -2636,7 +2636,7 @@ status body, wired it into the router, and covered it with a test.";
     // The protocol half of the session-banner wiring: `session.started`
     // carries no version headline (the Python boot banner's payload), and
     // the previously synthesized headline-less identity line duplicated the
-    // footer verbatim — user report: "Bundle: newtui |
+    // footer verbatim — user report: "Bundle: tui |
     // anthropic/claude-fable-5 · session 680b51d" rendered as boot noise.
     // Protocol sessions therefore append NO SessionBanner at boot (identity
     // lives in the footer/title); the demo banner, which has a real
@@ -2646,7 +2646,7 @@ status body, wired it into the router, and covered it with a test.";
         let mut app = boot_pending_app();
         app.handle_wire(WireEvent::SessionStarted {
             session_id: "core-0123456".into(),
-            bundle: "newtui".into(),
+            bundle: "tui".into(),
             model: "claude-sonnet-4-5".into(),
         });
         assert!(
@@ -2656,7 +2656,7 @@ status body, wired it into the router, and covered it with a test.";
         // Identity still fills the chrome.
         let ui = app.ui.borrow();
         assert!(ui.splash.is_none(), "splash dissolves on identity");
-        assert_eq!(ui.bundle, "newtui");
+        assert_eq!(ui.bundle, "tui");
         assert_eq!(ui.model_name, "claude-sonnet-4-5");
         assert_eq!(ui.session_short, "core-01");
     }
@@ -2666,7 +2666,7 @@ status body, wired it into the router, and covered it with a test.";
     // (mockup cmdLedger prints `this.cost` — the $0.57 session cost).
     #[test]
     fn test_ctrl_l_prints_session_ledger() {
-        use amplifier_newtui_rs::model::blocks::TranscriptBlock;
+        use amplifier_tui_rs::model::blocks::TranscriptBlock;
         let (mut app, _rx) = demo_seed_done();
         app.on_key("ctrl+l");
         let ledgers = blocks_of(&app, "ledger");
@@ -2702,8 +2702,8 @@ status body, wired it into the router, and covered it with a test.";
     // §10 header and notice.
     #[test]
     fn test_clicking_final_answer_prints_evidence_block() {
-        use amplifier_newtui_rs::model::blocks::TranscriptBlock;
-        use amplifier_newtui_rs::ui::demo_wiring::DEMO_EVIDENCE;
+        use amplifier_tui_rs::model::blocks::TranscriptBlock;
+        use amplifier_tui_rs::ui::demo_wiring::DEMO_EVIDENCE;
         let (mut app, _rx) = demo_seed_done();
         let answer_id = blocks_of(&app, "answer")
             .iter()
@@ -2745,8 +2745,8 @@ status body, wired it into the router, and covered it with a test.";
     // notice), esc close hands the keyboard back to the composer.
     #[test]
     fn test_evidence_block_keys_select_expand_and_close() {
-        use amplifier_newtui_rs::model::blocks::TranscriptBlock;
-        use amplifier_newtui_rs::ui::demo_wiring::DEMO_EVIDENCE;
+        use amplifier_tui_rs::model::blocks::TranscriptBlock;
+        use amplifier_tui_rs::ui::demo_wiring::DEMO_EVIDENCE;
         let (mut app, _rx) = demo_seed_done();
         let answer_id = blocks_of(&app, "answer")
             .iter()
@@ -2814,8 +2814,8 @@ status body, wired it into the router, and covered it with a test.";
     // the grounding tool line in place and scrolls it into view.
     #[test]
     fn test_evidence_enter_expands_grounding_tool_line() {
-        use amplifier_newtui_rs::model::blocks::{Answer, Segment, ToolLine, TranscriptBlock};
-        use amplifier_newtui_rs::model::evidence::EvidenceLink;
+        use amplifier_tui_rs::model::blocks::{Answer, Segment, ToolLine, TranscriptBlock};
+        use amplifier_tui_rs::model::evidence::EvidenceLink;
         let (mut app, _ops) = test_app();
         app.on_resize(120, 40);
         {
@@ -2865,8 +2865,8 @@ status body, wired it into the router, and covered it with a test.";
     // …` narration) and its echo drops.
     #[test]
     fn test_enter_mid_turn_steers_echo_and_applies_at_step_boundary() {
-        use amplifier_newtui_rs::model::blocks::TranscriptBlock;
-        use amplifier_newtui_rs::ui::app_support::STEER_NOTICE;
+        use amplifier_tui_rs::model::blocks::TranscriptBlock;
+        use amplifier_tui_rs::ui::app_support::STEER_NOTICE;
         let (mut app, rx) = demo_seed_done();
         app.ui.borrow_mut().set_mode_by_id("chat", false);
         type_text(&mut app, "hi");
@@ -2912,7 +2912,7 @@ status body, wired it into the router, and covered it with a test.";
     // ↳ echo drops with the honest discard notice.
     #[test]
     fn test_leftover_steer_discarded_at_turn_end() {
-        use amplifier_newtui_rs::ui::app_support::STEER_DISCARDED_NOTICE;
+        use amplifier_tui_rs::ui::app_support::STEER_DISCARDED_NOTICE;
         let (mut app, ops) = test_app();
         app.handle_wire(prompt_submit("first turn"));
         type_text(&mut app, "never applied");
@@ -2946,8 +2946,8 @@ status body, wired it into the router, and covered it with a test.";
     // nothing ships.
     #[test]
     fn test_esc_interrupts_running_turn_with_recap_and_interrupted_rule() {
-        use amplifier_newtui_rs::model::blocks::TranscriptBlock;
-        use amplifier_newtui_rs::ui::demo_wiring::BUILD_PROMPT;
+        use amplifier_tui_rs::model::blocks::TranscriptBlock;
+        use amplifier_tui_rs::ui::demo_wiring::BUILD_PROMPT;
         let (tx, rx) = channel::<Msg>();
         let mut app = demo_app_with(&tx, true, None, false); // real pacing
         app.boot();
@@ -3001,11 +3001,11 @@ status body, wired it into the router, and covered it with a test.";
     // `back to parent session` notice (test_flow_lanes.py:283).
     #[test]
     fn test_focus_lane_child_transcript_banner_and_esc_back() {
-        use amplifier_newtui_rs::model::blocks::TranscriptBlock;
-        use amplifier_newtui_rs::ui::demo_wiring::{
+        use amplifier_tui_rs::model::blocks::TranscriptBlock;
+        use amplifier_tui_rs::ui::demo_wiring::{
             demo_lane_by_name, AGENTS_PROMPT, DEMO_SESSION_ID,
         };
-        use amplifier_newtui_rs::ui::needs_you::focused_lane_banner;
+        use amplifier_tui_rs::ui::needs_you::focused_lane_banner;
         let (mut app, rx) = demo_seed_done();
         app.submit_prompt(AGENTS_PROMPT);
         drain_demo(&mut app, &rx, |app| {
@@ -3109,7 +3109,7 @@ status body, wired it into the router, and covered it with a test.";
     // collapsed; ctrl-g expands/collapses it in place with the exact notices.
     #[test]
     fn test_ctrl_g_toggles_durable_thinking_block_in_place() {
-        use amplifier_newtui_rs::model::blocks::{Thinking, TranscriptBlock};
+        use amplifier_tui_rs::model::blocks::{Thinking, TranscriptBlock};
         let (mut app, _ops) = test_app();
         let _ = app.ui.borrow_mut().transcript.append(
             Thinking {
@@ -3145,7 +3145,7 @@ status body, wired it into the router, and covered it with a test.";
     // not expandable, so ctrl-g still drives the live-tail reveal.
     #[test]
     fn test_ctrl_g_falls_back_to_live_tail_without_durable_thinking() {
-        use amplifier_newtui_rs::model::blocks::{Thinking, TranscriptBlock};
+        use amplifier_tui_rs::model::blocks::{Thinking, TranscriptBlock};
         let (mut app, _ops) = test_app();
         let _ = app
             .ui
@@ -3282,7 +3282,7 @@ status body, wired it into the router, and covered it with a test.";
     // `rewind_line` text for the newest checkpoint.
     #[test]
     fn test_double_esc_rewind_snapshot() {
-        use amplifier_newtui_rs::ui::rewind_strip::rewind_line;
+        use amplifier_tui_rs::ui::rewind_strip::rewind_line;
         let (mut app, _ops) = test_app();
         reach_approval(&mut app);
         app.on_key("enter");

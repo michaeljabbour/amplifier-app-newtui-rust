@@ -49,7 +49,7 @@ pub fn shimmer_band(length: usize, frame: usize) -> Vec<(usize, StyleToken, bool
 mod tests {
     //! No dedicated Python test file exists for `ui/motion.py`; every expected
     //! value below is pinned against the real Python oracle
-    //! (`amplifier_app_newtui.ui.motion.shimmer_band`).
+    //! (`amplifier_app_tui.ui.motion.shimmer_band`).
 
     use super::*;
     use StyleToken::{Bright, Fg};

@@ -1,4 +1,4 @@
-                               amplifier-app-newtui — Amplifier — ready — anchors — e07d                                
+                               amplifier-app-tui — Amplifier — ready — anchors — e07d                                
  Amplifier 2026.07.13-87b93ef* · core 1.6.0                                                                             
  Bundle: anchors | Provider: OpenAI | gpt-5.5 · session e07de0                                                          
                                                                                                                         

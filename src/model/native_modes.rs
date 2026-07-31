@@ -1,8 +1,8 @@
 //! Active native (bundle-composed) modes as an ordered set + precedence rules.
 //!
-//! Port of `src/amplifier_app_newtui/model/native_modes.py`.
+//! Port of `src/amplifier_app_tui/model/native_modes.py`.
 //!
-//! Two independent tool-policy layers coexist in newtui:
+//! Two independent tool-policy layers coexist in tui:
 //!
 //! 1. **Posture** — the single shift+tab trust baseline (chat/plan/brainstorm/
 //!    build/auto, [`crate::model::modes`] + [`crate::model::trust`]). What
@@ -18,9 +18,9 @@
 //! one mode's tool policy + instructions. There is no upstream
 //! multi-activation.
 //!
-//! So newtui models an ordered **stack** of active native modes client-side.
+//! So tui models an ordered **stack** of active native modes client-side.
 //! The **primary** (most-recently activated, the top of the stack) is what
-//! newtui points the upstream single slot at — so its policy + instructions
+//! tui points the upstream single slot at — so its policy + instructions
 //! are the ones hooks-mode actually enforces. The rest of the stack is
 //! retained here for display and precedence; removing the primary promotes
 //! the next one back into the enforced slot. A single active native mode
@@ -52,7 +52,7 @@ pub const NATIVE_BADGE: &str = "◆";
 /// Frozen value type: [`add`](Self::add) / [`remove`](Self::remove) /
 /// [`clear`](Self::clear) return a new instance rather than mutating, so the
 /// app can hold one and swap it. `names` is activation order — the LAST
-/// element is the [`primary`](Self::primary), the one newtui points the
+/// element is the [`primary`](Self::primary), the one tui points the
 /// upstream single slot at.
 ///
 /// Frozen pydantic model in Python (`frozen=True, extra="forbid"`); a plain

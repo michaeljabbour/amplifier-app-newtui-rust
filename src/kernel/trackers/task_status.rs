@@ -1,6 +1,6 @@
 //! Task status tracker: agent lanes from `task:agent_*` / `delegate:*` events.
 //!
-//! Port of `src/amplifier_app_newtui/kernel/trackers/task_status.py`.
+//! Port of `src/amplifier_app_tui/kernel/trackers/task_status.py`.
 //!
 //! Hook-tracker pattern feeding a [`LaneRegistry`] — lanes are keyed by
 //! `session_id` and routed by `parent_id` (the entire routing key, stamped

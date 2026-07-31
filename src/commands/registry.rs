@@ -1,6 +1,6 @@
 //! The single command registry (DESIGN-SPEC §6, ADR-0007).
 //!
-//! Port of `src/amplifier_app_newtui/commands/registry.py`.
+//! Port of `src/amplifier_app_tui/commands/registry.py`.
 //!
 //! One table of [`CommandSpec`] powers the palette rows, the keybinding
 //! wiring and the help output — the opencode lesson: commands are data plus

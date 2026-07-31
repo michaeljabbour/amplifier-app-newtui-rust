@@ -1,6 +1,6 @@
 //! Two-axis safety resolution: approval policy and execution path policy.
 //!
-//! Port of `src/amplifier_app_newtui/kernel/safety.py`.
+//! Port of `src/amplifier_app_tui/kernel/safety.py`.
 //!
 //! Approval answers whether a tool call may proceed without a human decision.
 //! Path policy independently answers where a recognizable action may operate.
@@ -176,7 +176,7 @@ where
 
 // ---------------------------------------------------------------------------
 // Minimal DirectoryPolicy surface, inline-ported from
-// `src/amplifier_app_newtui/kernel/directory_permissions.py`. Only what
+// `src/amplifier_app_tui/kernel/directory_permissions.py`. Only what
 // `resolve_safety` consumes lives here; settings persistence, session
 // mutation, and mount-plan plumbing stay Python-side.
 // ---------------------------------------------------------------------------

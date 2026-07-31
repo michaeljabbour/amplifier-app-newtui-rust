@@ -1,6 +1,6 @@
 //! Segment lists → paintable form, styled ONLY by theme tokens.
 //!
-//! Port of `src/amplifier_app_newtui/ui/segments.py`.
+//! Port of `src/amplifier_app_tui/ui/segments.py`.
 //!
 //! The transcript renderer produces lines of
 //! [`crate::model::blocks::Segment`] — plain data naming DESIGN-SPEC §1

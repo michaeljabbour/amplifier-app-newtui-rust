@@ -1,6 +1,6 @@
 //! The transcript: durable history state per DESIGN-SPEC §3 + §11.
 //!
-//! Port of `src/amplifier_app_newtui/ui/transcript.py`.
+//! Port of `src/amplifier_app_tui/ui/transcript.py`.
 //!
 //! Two-region model (ADR-0007): this module is the *durable history* region.
 //! Recent blocks use one interactive [`BlockWidget`] each; finalized older

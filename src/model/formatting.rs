@@ -15,7 +15,7 @@
 //! Pure arithmetic — no imports, no side effects — so it sits cleanly at
 //! the bottom of the ADR-0007 layering and every layer above can share it.
 //!
-//! Port of `src/amplifier_app_newtui/model/formatting.py`.
+//! Port of `src/amplifier_app_tui/model/formatting.py`.
 
 /// Fixed one-decimal thousands: `0.0k` / `3.2k` / `1200.0k`.
 ///

@@ -1,6 +1,6 @@
 //! Demo glue: scripted demo data → the reducer's lookup seams.
 //!
-//! Port of `src/amplifier_app_newtui/ui/demo_wiring.py` (the pure logic)
+//! Port of `src/amplifier_app_tui/ui/demo_wiring.py` (the pure logic)
 //! plus the minimal slice of `kernel/demo.py` it consumes — the exported
 //! mockup data (`DEMO_LANES`, `DEMO_EVIDENCE`, `DEMO_DEFERRED_DECISION`,
 //! `DEMO_TURNS`) is inlined here because `kernel/demo.rs` (the event-

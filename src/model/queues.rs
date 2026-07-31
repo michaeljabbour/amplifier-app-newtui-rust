@@ -1,6 +1,6 @@
 //! Bounded steering, next-turn message, and needs-you queues.
 //!
-//! Port of `src/amplifier_app_newtui/model/queues.py`.
+//! Port of `src/amplifier_app_tui/model/queues.py`.
 //!
 //! Steering contract (ADR-0007): exactly ONE steering path — a bounded
 //! [`SteeringQueue`] (32 items / 32KB per item) consumed one-per-

@@ -12,9 +12,9 @@ pub mod protocol;
 pub mod runtime;
 pub mod ui;
 
-/// Locate the Python `amplifier-app-newtui` checkout used for the dev
+/// Locate the Python `amplifier-app-tui` checkout used for the dev
 /// backend and the oracle/drift tests: `AMPLIFIER_PY_CHECKOUT` when set,
-/// else the sibling `../amplifier-app-newtui` directory next to this crate.
+/// else the sibling `../amplifier-app-tui` directory next to this crate.
 ///
 /// The returned path is a *candidate* — callers must check that what they
 /// need exists inside it, and either skip loudly (tests) or fall through to
@@ -22,6 +22,6 @@ pub mod ui;
 pub fn py_checkout() -> std::path::PathBuf {
     match std::env::var_os("AMPLIFIER_PY_CHECKOUT") {
         Some(path) => std::path::PathBuf::from(path),
-        None => std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../amplifier-app-newtui"),
+        None => std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../amplifier-app-tui"),
     }
 }

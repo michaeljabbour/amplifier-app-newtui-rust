@@ -1,6 +1,6 @@
 //! Agent-lane presentation state: live tail + focused-lane transcripts.
 //!
-//! Port of `src/amplifier_app_newtui/ui/lane_reducer.py`.
+//! Port of `src/amplifier_app_tui/ui/lane_reducer.py`.
 //!
 //! Extracted from the Python `TranscriptReducer` along the lane seam added
 //! in PRs #13/#17. This unit owns the lane-scoped state that the turn

@@ -6,7 +6,7 @@
 //!
 //! Persistence mirrors amplifier-app-cli's behavior exactly: submitted prompts
 //! land in `~/.amplifier/projects/<project-slug>/repl_history`, keyed the same
-//! way session storage is (`get_project_slug`), so newtui and app-cli share
+//! way session storage is (`get_project_slug`), so tui and app-cli share
 //! one history file per directory. The on-disk format is prompt-toolkit's
 //! `FileHistory` (a `# <timestamp>` comment line then one `+<line>` per prompt
 //! line), reproduced here without importing prompt-toolkit so an entry written

@@ -172,13 +172,13 @@ mod tests {
 
     #[test]
     fn decodes_session_started_identity() {
-        let line = r#"{"schema_version": 1, "sequence": 1, "timestamp": 1.0, "type": "session.started", "session_id": "core-01", "bundle": "newtui", "model": "claude-sonnet-4-5"}"#;
+        let line = r#"{"schema_version": 1, "sequence": 1, "timestamp": 1.0, "type": "session.started", "session_id": "core-01", "bundle": "tui", "model": "claude-sonnet-4-5"}"#;
         let ev = decode_wire(line).expect("session line decodes");
         assert_eq!(
             ev,
             WireEvent::SessionStarted {
                 session_id: "core-01".into(),
-                bundle: "newtui".into(),
+                bundle: "tui".into(),
                 model: "claude-sonnet-4-5".into(),
             }
         );

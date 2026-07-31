@@ -1,6 +1,6 @@
 //! The app's [`CommandContext`] implementation (commands ↔ app boundary).
 //!
-//! Port of `src/amplifier_app_newtui/ui/command_context.py`.
+//! Port of `src/amplifier_app_tui/ui/command_context.py`.
 //!
 //! Command handlers act on the app exclusively through
 //! [`crate::commands::registry::CommandContext`]; [`AppCommandContext`]
@@ -8,7 +8,7 @@
 //! surface — no widget objects cross the boundary.
 //!
 //! Ratatui adaptation: the Python adapter holds the running Textual
-//! `NewTuiApp`; here the app stands behind the [`CommandHost`] trait, whose
+//! `TuiApp`; here the app stands behind the [`CommandHost`] trait, whose
 //! methods carry the exact names of the app members the Python adapter
 //! reaches for (`action_cycle_mode`, `set_mode_by_id`, the
 //! `session_ops.*` controller methods flattened onto the host, …). The
@@ -35,7 +35,7 @@ use crate::model::turn::OutcomeLedger;
 /// The composition root's public surface, as the adapter consumes it.
 ///
 /// Every method mirrors one attribute path the Python `AppCommandContext`
-/// dereferences on `NewTuiApp` (noted per method) — the app-side names are
+/// dereferences on `TuiApp` (noted per method) — the app-side names are
 /// kept verbatim so the forwarding table in the Python behavior tests pins
 /// one-to-one here. The `session_ops.*` controller methods (issue #31) are
 /// flattened onto this trait; the assembled `App` forwards them itself.
@@ -450,7 +450,7 @@ mod tests {
     use crate::model::trust::CapabilityClass;
 
     /// Recording stand-in for the composition root — the fake host mirrors
-    /// the `NewTuiApp` surface the Python behavior tests spy on.
+    /// the `TuiApp` surface the Python behavior tests spy on.
     struct FakeHost {
         ledger: Mutex<OutcomeLedger>,
         denial_log: Mutex<DenialLog>,

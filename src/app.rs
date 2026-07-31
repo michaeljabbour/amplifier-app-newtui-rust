@@ -1,6 +1,6 @@
-//! The composition root: the assembled ratatui App (ADR-0007's `NewTuiApp`).
+//! The composition root: the assembled ratatui App (ADR-0007's `TuiApp`).
 //!
-//! Rust rendering of `src/amplifier_app_newtui/ui/app.py`: the app consumes
+//! Rust rendering of `src/amplifier_app_tui/ui/app.py`: the app consumes
 //! the runtime's wire events through [`TranscriptReducer`], owns only
 //! interaction state (running, mode, palette filter, open strips, queued
 //! message, approval head), and the ported units own their own state.
@@ -299,7 +299,7 @@ impl UiState {
         }
     }
 
-    /// Python `NewTuiApp.show_notice`: the approval bar owns its
+    /// Python `TuiApp.show_notice`: the approval bar owns its
     /// explanatory notice while open.
     pub fn show_notice(&mut self, text: &str, duration: Option<f64>) {
         if self.approval.is_some() && !text.contains("approval required") {
@@ -846,7 +846,7 @@ impl App {
         // Protocol sessions learn identity from `session.started`, which
         // carries no version headline (the Python boot banner's actual
         // payload). Synthesizing a headline-less identity line here just
-        // duplicated the footer verbatim (user report: "Bundle: newtui |
+        // duplicated the footer verbatim (user report: "Bundle: tui |
         // anthropic/claude-fable-5 · session 680b51d" as boot noise), so an
         // empty banner appends NOTHING — deliberate divergence from the
         // Python boot banner until the wire carries version info. The demo
@@ -940,7 +940,7 @@ impl App {
                 self.settle_after_event();
             }
             WireEvent::BootProgress { action, detail } => {
-                // Python `NewTuiApp.boot_progress`: snake_case phases read as
+                // Python `TuiApp.boot_progress`: snake_case phases read as
                 // words; the splash status is `"{action} · {detail}"` (or the
                 // bare action). Protocol phases win over stderr chatter.
                 let action = action.replace('_', " ");
@@ -1111,7 +1111,7 @@ impl App {
             .into(),
             monotonic(),
         );
-        let hint = "Check provider setup with `amplifier-newtui doctor`, or run \
+        let hint = "Check provider setup with `amplifier-tui doctor`, or run \
 `--demo` for a credential-free UI. Press ctrl+d to quit.";
         let id = self.allocator.borrow_mut().next_id();
         let _ = ui.transcript.append(
@@ -3073,7 +3073,7 @@ impl CommandHost for App {
         let notice = if ok {
             let id: String = detail.chars().take(12).collect();
             let short: String = detail.chars().take(8).collect();
-            format!("branch created · {id} · resume: amplifier-newtui resume {short}")
+            format!("branch created · {id} · resume: amplifier-tui resume {short}")
         } else {
             detail
         };
@@ -3098,7 +3098,7 @@ impl CommandHost for App {
             let id: String = detail.chars().take(12).collect();
             let short: String = detail.chars().take(8).collect();
             format!(
-                "fork primed · {id} · resume runs the directive: amplifier-newtui resume {short}"
+                "fork primed · {id} · resume runs the directive: amplifier-tui resume {short}"
             )
         } else {
             detail

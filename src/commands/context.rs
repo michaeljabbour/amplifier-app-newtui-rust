@@ -9,7 +9,7 @@
 //!   ████████░░░░░░░░░░░░  conversation 52k · tools 18k · memory 8k · free 118k
 //! ```
 //!
-//! Port of `src/amplifier_app_newtui/commands/context.py`.
+//! Port of `src/amplifier_app_tui/commands/context.py`.
 
 use std::fmt;
 

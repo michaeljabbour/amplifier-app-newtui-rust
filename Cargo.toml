@@ -1,5 +1,5 @@
 [package]
-name = "amplifier-newtui-rs"
+name = "amplifier-tui-rs"
 version = "0.1.0"
 edition = "2021"
 description = "Ratatui MVP of the Amplifier TUI experience — self-contained, no Python."
@@ -19,5 +19,5 @@ unicode-width = "0.2"
 tempfile = "3"
 
 [[bin]]
-name = "amplifier-newtui-rs"
+name = "amplifier-tui-rs"
 path = "src/main.rs"

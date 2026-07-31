@@ -27,7 +27,7 @@
 //! ts}`. `session_id`/`parent_id` come from the payload (stamped by
 //! `hooks.set_default_fields`) and are the entire lane-routing key.
 //!
-//! Port of `src/amplifier_app_newtui/kernel/events.py`. This is the full
+//! Port of `src/amplifier_app_tui/kernel/events.py`. This is the full
 //! normalization layer; `protocol.rs` remains the thin wire enum until
 //! later units migrate onto this vocabulary.
 

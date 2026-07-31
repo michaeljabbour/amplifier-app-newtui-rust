@@ -9,7 +9,7 @@
 //! TurnRule block at emit time — rewind resolves checkpoints by id, never
 //! by string matching rendered labels.
 //!
-//! Port of `src/amplifier_app_newtui/model/turn.py`.
+//! Port of `src/amplifier_app_tui/model/turn.py`.
 
 use std::fmt;
 

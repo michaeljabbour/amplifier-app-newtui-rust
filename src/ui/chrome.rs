@@ -1,6 +1,6 @@
 //! Title bar chrome (DESIGN-SPEC §2 item 1).
 //!
-//! Centered title `amplifier-app-newtui — Amplifier — <state> — <bundle> —
+//! Centered title `amplifier-app-tui — Amplifier — <state> — <bundle> —
 //! <session-short>` on the `bg-chrome` background. While a turn is running
 //! the title is prefixed with an orange spinner glyph cycling `✳ ✦ ✧ ✦`
 //! every ~260ms (the app drives the tick; see [`SPINNER_INTERVAL`]).
@@ -9,7 +9,7 @@
 //! (lowercased) or `ready` / `planning` / `brainstorming` /
 //! `✳ coordinating N agents` — the title bar only displays it.
 //!
-//! Port of `src/amplifier_app_newtui/ui/chrome.py`. This is the pure logic:
+//! Port of `src/amplifier_app_tui/ui/chrome.py`. This is the pure logic:
 //! text assembly, spinner frame state, OSC-0 sanitization, and change
 //! notification. Textual widget mechanics (mount/unmount, `set_interval`
 //! timers, reactive watchers, CSS) do not port — the app-assembly layer must
@@ -31,7 +31,7 @@ pub const TERMINAL_SPINNER_FRAMES: [&str; 10] =
 /// Keep macOS terminal tabs useful when a plan step has a long title.
 pub const TERMINAL_TITLE_MAX_CHARS: usize = 180;
 
-pub const APP_TITLE_NAME: &str = "amplifier-app-newtui";
+pub const APP_TITLE_NAME: &str = "amplifier-app-tui";
 pub const PRODUCT_NAME: &str = "Amplifier";
 
 /// True for Unicode general category `Cc` (C0 controls, DEL, C1 controls) —
@@ -269,7 +269,7 @@ mod tests {
         bar.set_session_short("a1b2c3");
         assert_eq!(
             bar.title_text(),
-            "amplifier-app-newtui — Amplifier — ready — dev-bundle — a1b2c3"
+            "amplifier-app-tui — Amplifier — ready — dev-bundle — a1b2c3"
         );
     }
 
@@ -277,7 +277,7 @@ mod tests {
     fn test_empty_identity_fragments_are_skipped() {
         let mut bar = TitleBar::new();
         bar.set_state_text("planning");
-        assert_eq!(bar.title_text(), "amplifier-app-newtui — Amplifier — planning");
+        assert_eq!(bar.title_text(), "amplifier-app-tui — Amplifier — planning");
     }
 
     #[test]
@@ -314,7 +314,7 @@ mod tests {
 
     #[test]
     fn test_app_name_constant() {
-        assert_eq!(APP_TITLE_NAME, "amplifier-app-newtui");
+        assert_eq!(APP_TITLE_NAME, "amplifier-app-tui");
     }
 
     #[test]
@@ -358,8 +358,8 @@ mod tests {
         }
 
         let mut driver = RecordingDriver::default();
-        assert!(write_terminal_title(Some(&mut driver), "✦ amplifier-app-newtui"));
-        assert_eq!(driver.writes, ["\x1b]0;✦ amplifier-app-newtui\x07"]);
+        assert!(write_terminal_title(Some(&mut driver), "✦ amplifier-app-tui"));
+        assert_eq!(driver.writes, ["\x1b]0;✦ amplifier-app-tui\x07"]);
         assert_eq!(driver.flushes, 1);
         assert!(!write_terminal_title(None, "anything"));
     }
@@ -377,7 +377,7 @@ mod tests {
         bar.set_session_short("a1b2c3");
         assert_eq!(
             bar.title_text(),
-            "amplifier-app-newtui — Amplifier — ready — dev — a1b2c3"
+            "amplifier-app-tui — Amplifier — ready — dev — a1b2c3"
         );
 
         bar.set_running(true);
@@ -410,11 +410,11 @@ mod tests {
         let changed = bar.set_state_text("planning").expect("first change emits");
         assert_eq!(
             changed.title,
-            "amplifier-app-newtui — Amplifier — planning"
+            "amplifier-app-tui — Amplifier — planning"
         );
         assert_eq!(
             changed.terminal_title,
-            "amplifier-app-newtui — Amplifier — planning"
+            "amplifier-app-tui — Amplifier — planning"
         );
         assert!(bar.set_state_text("planning").is_none());
         let running = bar.set_running(true).expect("spinner prefix changes title");
@@ -431,14 +431,14 @@ mod tests {
         let mut bar = TitleBar::new();
         assert_eq!(
             bar.title_spans(),
-            vec![("amplifier-app-newtui — Amplifier — ready".to_string(), None)]
+            vec![("amplifier-app-tui — Amplifier — ready".to_string(), None)]
         );
         bar.set_running(true);
         assert_eq!(
             bar.title_spans(),
             vec![
                 ("✳".to_string(), Some(StyleToken::Orange)),
-                (" amplifier-app-newtui — Amplifier — ready".to_string(), None),
+                (" amplifier-app-tui — Amplifier — ready".to_string(), None),
             ]
         );
     }

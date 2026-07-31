@@ -1,6 +1,6 @@
 Restored session: Sun Jul 26 18:15:35 EDT 2026
 /Users/michaeljabbour/.zshrc:.:150: no such file or directory: /Users/michaeljabbour/.langflow/uv/env
-➜  amplifier-app-newtui git:(claude/rust-migration-evaluation-lpa45b) ✗ amplifier
+➜  amplifier-app-tui git:(claude/rust-migration-evaluation-lpa45b) ✗ amplifier
 Bundle 'anchors' prepared successfully
 ╭────────────────────────────────────────────────────────╮
 │ Amplifier Interactive Session                          │

@@ -1,6 +1,6 @@
 //! Agent lanes: per-subagent state keyed by session id (DESIGN-SPEC §8).
 //!
-//! Port of `src/amplifier_app_newtui/model/lanes.py`.
+//! Port of `src/amplifier_app_tui/model/lanes.py`.
 //!
 //! Every amplifier event payload carries `session_id` + `parent_id` — that
 //! pair is the entire routing key for lanes. The registry tolerates events

@@ -1,6 +1,6 @@
 //! The mutable streaming tail — region two of the two-region transcript.
 //!
-//! Port of `src/amplifier_app_newtui/ui/live_tail.py`.
+//! Port of `src/amplifier_app_tui/ui/live_tail.py`.
 //!
 //! ADR-0007: durable history is pure and immutable; THIS state machine is the
 //! single mutable region. It accumulates raw text deltas (Channel A
