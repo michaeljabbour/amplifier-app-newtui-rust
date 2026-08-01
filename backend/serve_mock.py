@@ -18,6 +18,11 @@ never modified**; this process is purely a client of its existing Python API,
 exactly as the interactive Textual app is today. The Rust front-end, in turn, is
 a pure client of *this* protocol.
 """
+# Defer annotation evaluation so this stdlib-only shim runs under any
+# python3 the caller has on PATH (e.g. macOS system /usr/bin/python3 3.9,
+# which would otherwise choke on `dict | None` at def time).
+from __future__ import annotations
+
 import json
 import os
 import sys
@@ -60,23 +65,61 @@ def read_op() -> dict | None:
         return {}
 
 
+CONTEXT_WINDOW = 200_000
+"""The app's effective context window (kernel compaction.max_tokens); the
+% denominator kernel/context_meter.py uses."""
+
+
+def context_state(context_tokens: int, cost_usd: str = "0", *,
+                  cost_estimated: bool = False) -> None:
+    """The context/cost meter snapshot kernel/serve.py pushes once per
+    provider response (and on {"op":"context.get"}) — ContextMeter.snapshot():
+    context tokens used + the true % of the real window. A known window here,
+    so ``context_pct`` is the whole-number round(tokens/window*100)."""
+    pct = round(context_tokens / CONTEXT_WINDOW * 100)
+    _emit({
+        "type": "context.state",
+        "session_id": "core-01",
+        "model": "claude-sonnet-4-5",
+        "context_tokens": context_tokens,
+        "input_tokens": None,
+        "output_tokens": None,
+        "cache_read": None,
+        "cache_write": None,
+        "context_window": CONTEXT_WINDOW,
+        "window_source": "compaction",
+        "context_pct": pct,
+        "cost_usd": cost_usd,
+        "cost_estimated": cost_estimated,
+    })
+
+
 def usage_event(event_id: str, **fields) -> None:
     """One ``provider_response_usage`` in the exact shape kernel/serve.py puts
     on the wire (pydantic ``model_dump(mode="json")`` of ProviderResponseUsage:
-    full envelope, ``cost_usd`` null unless the provider reported one)."""
+    full envelope, ``cost_usd`` null unless the provider reported one), followed
+    by the ``context.state`` the serve pump pushes for that response."""
+    input_tokens = fields.get("input_tokens", 0)
+    output_tokens = fields.get("output_tokens", 0)
+    cache_read = fields.get("cache_read", 0)
+    cache_write = fields.get("cache_write", 0)
     event(
         "provider_response_usage",
         event_id=event_id,
         session_id="core-01",
         parent_id=None,
         ts=time.time(),
-        input_tokens=fields.get("input_tokens", 0),
-        output_tokens=fields.get("output_tokens", 0),
-        cache_read=fields.get("cache_read", 0),
-        cache_write=fields.get("cache_write", 0),
+        input_tokens=input_tokens,
+        output_tokens=output_tokens,
+        cache_read=cache_read,
+        cache_write=cache_write,
         model=fields.get("model", "claude-sonnet-4-5"),
         cost_usd=fields.get("cost_usd"),
     )
+    # Advance the meter exactly as the real pump does: the snapshot’s
+    # occupancy is THIS response’s summed tokens (donor last.tokens.* sum).
+    context_state(input_tokens + output_tokens + cache_read + cache_write,
+                  cost_usd=fields.get("cost_usd") or "0")
 
 
 _steers: list[str] = []

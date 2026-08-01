@@ -43,6 +43,19 @@ pub enum WireEvent {
     /// (`_run_turn`, which also carries `session_id`). Dropping these left
     /// the splash hanging forever on a dead backend.
     Error { error: String, error_type: String },
+    /// The live context/cost meter snapshot (`context.state`, backed by
+    /// `kernel/context_meter.py :: ContextMeter`): context tokens used +
+    /// the true % of the real window (donor sidebar-context parity).
+    /// serve pushes it once per provider response and on
+    /// `{"op":"context.get"}`. Purely additive — pre-meter backends never
+    /// emit it, and clients before this arm skipped it as an unknown type.
+    /// `context_pct` is `None` when the window is unknown (render tokens
+    /// without a %, donor `model.limit.context ? … : null`);
+    /// `context_tokens` is `None` before any usage.
+    ContextState {
+        context_tokens: Option<u64>,
+        context_pct: Option<u8>,
+    },
 }
 
 /// Decode one backend stdout line into a [`WireEvent`] (or `None` to ignore).
@@ -78,6 +91,13 @@ pub fn decode_wire(line: &str) -> Option<WireEvent> {
         "error" => Some(WireEvent::Error {
             error: v["error"].as_str().unwrap_or("").to_string(),
             error_type: v["error_type"].as_str().unwrap_or("").to_string(),
+        }),
+        "context.state" => Some(WireEvent::ContextState {
+            context_tokens: v["context_tokens"].as_u64(),
+            // Whole-number percent (0..=100); clamp defensively. A null
+            // window puts null on the wire here — the honest "unknown
+            // window" case, rendered without a %.
+            context_pct: v["context_pct"].as_u64().map(|pct| pct.min(100) as u8),
         }),
         // turn.completed is lifecycle, not transcript.
         _ => None,
@@ -240,6 +260,48 @@ mod tests {
         assert_eq!(
             decode_wire(r#"{"type": "runtime.event", "event": {"kind": "notice", "text": "x"}}"#),
             None
+        );
+    }
+
+    /// Verbatim `context.state` line from the backend contract
+    /// (kernel/context_meter.py snapshot): a known 200k window → an
+    /// integer percent, tokens = last response summed.
+    #[test]
+    fn decodes_context_state_snapshot() {
+        let line = r#"{"schema_version":1,"type":"context.state","session_id":"core-01","model":"claude-sonnet-4-5","context_tokens":2440,"input_tokens":1200,"output_tokens":340,"cache_read":800,"cache_write":100,"context_window":200000,"window_source":"compaction","context_pct":1,"cost_usd":"0.01524","cost_estimated":false}"#;
+        assert_eq!(
+            decode_wire(line),
+            Some(WireEvent::ContextState {
+                context_tokens: Some(2440),
+                context_pct: Some(1),
+            })
+        );
+    }
+
+    /// Honest unknown-window case: `context_window`/`context_pct` land
+    /// null together → tokens present, pct `None` (the client omits %).
+    #[test]
+    fn decodes_context_state_with_null_window() {
+        let line = r#"{"schema_version":1,"type":"context.state","session_id":"s","model":"m","context_tokens":512,"context_window":null,"window_source":null,"context_pct":null,"cost_usd":"0","cost_estimated":true}"#;
+        assert_eq!(
+            decode_wire(line),
+            Some(WireEvent::ContextState {
+                context_tokens: Some(512),
+                context_pct: None,
+            })
+        );
+    }
+
+    /// Before any usage: `context_tokens` null → no readout at all.
+    #[test]
+    fn decodes_context_state_before_any_usage() {
+        let line = r#"{"schema_version":1,"type":"context.state","context_tokens":null,"context_window":null,"context_pct":null,"cost_usd":"0","cost_estimated":false}"#;
+        assert_eq!(
+            decode_wire(line),
+            Some(WireEvent::ContextState {
+                context_tokens: None,
+                context_pct: None,
+            })
         );
     }
 }
