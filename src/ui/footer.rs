@@ -68,6 +68,12 @@ pub struct FooterState {
     /// Primary model id, already bare (`claude-fable-5`, no provider
     /// prefix) — its own dim part between the bundle and the session.
     pub model: String,
+    /// Reasoning-effort tier (`none`..=`xhigh`) shown as an `effort <tier>`
+    /// part just before the cost. `None` = unset/default — the segment is
+    /// omitted, so an untouched session keeps the lean footer (the ctrl+e
+    /// cycle is what first surfaces it). Mirrors serve's null-vs-`none`
+    /// distinction: null hides the indicator, an explicit `none` shows it.
+    pub effort: Option<String>,
     pub session_short: String,
     pub cost: Decimal,
     /// True when any usage this session was unpriceable → the total is a
@@ -96,6 +102,7 @@ impl Default for FooterState {
             native_modes: Vec::new(),
             bundle: String::new(),
             model: String::new(),
+            effort: None,
             session_short: String::new(),
             cost: Decimal::ZERO,
             cost_estimated: false,
@@ -172,6 +179,9 @@ fn left_parts(state: &FooterState, drops: FitDrops) -> Vec<String> {
     }
     if !drops.session && !state.session_short.is_empty() {
         parts.push(state.session_short.clone());
+    }
+    if let Some(effort) = &state.effort {
+        parts.push(format!("effort {effort}"));
     }
     parts.push(cost_part(state, true));
     if state.queued > 0 {
@@ -274,6 +284,9 @@ pub fn footer_left_segments(state: &FooterState, width: usize) -> Vec<Segment> {
     }
     if !drops.session && !state.session_short.is_empty() {
         rest_parts.push(state.session_short.clone());
+    }
+    if let Some(effort) = &state.effort {
+        rest_parts.push(format!("effort {effort}"));
     }
     rest_parts.push(cost_part(state, false));
 
@@ -461,6 +474,25 @@ mod tests {
         assert!(footer_left_text(&state).ends_with(" · Plan 2/4"));
         // default total=0 → absent
         assert!(!footer_left_text(&full_state()).contains("Plan"));
+    }
+
+    /// HGT effort indicator: the tier rides the left segment just before the
+    /// cost, and only when set (None keeps the lean footer; text<->paint parity
+    /// holds so the golden left text and the painted spans stay identical).
+    #[test]
+    fn test_effort_segment_appears_only_when_set() {
+        let state = FooterState {
+            effort: Some("high".to_string()),
+            ..full_state()
+        };
+        assert!(footer_left_text(&state).contains(" \u{b7} effort high \u{b7} $0.87"));
+        // default (None) -> absent
+        assert!(!footer_left_text(&full_state()).contains("effort"));
+        // painted form matches the text builder (text<->paint parity).
+        assert_eq!(
+            line_plain(&footer_left_segments(&state, 200)),
+            footer_left_text(&state)
+        );
     }
 
     #[test]

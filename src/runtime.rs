@@ -42,6 +42,10 @@ pub trait Runtime {
     /// live entirely in the app's local queue.
     fn decide(&mut self, _decision_id: &str, _answer: &str) {}
     fn interrupt(&mut self) {}
+    /// Advance the reasoning-effort tier one step (the `effort.cycle` wire op).
+    /// Default no-op \u2014 the scripted demo runtime has no effort dimension; only
+    /// the protocol backend cycles a real tier and echoes `effort.state` back.
+    fn cycle_effort(&mut self) {}
 }
 
 fn obj(value: Value) -> Map<String, Value> {

@@ -109,6 +109,9 @@ impl Runtime for CoreClientRuntime {
     fn interrupt(&mut self) {
         self.send(protocol::interrupt());
     }
+    fn cycle_effort(&mut self) {
+        self.send(protocol::effort_cycle());
+    }
 }
 
 #[cfg(test)]

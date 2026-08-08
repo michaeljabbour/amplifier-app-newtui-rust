@@ -35,9 +35,10 @@ pub const APPROVAL_NOTICE: &str = "approval required · choose below the transcr
 pub const APPROVAL_NOTICE_DURATION: f64 = 6.0;
 
 /// Actions from the keymap table that become app-level global bindings.
-const GLOBAL_ACTIONS: [&str; 9] = [
+const GLOBAL_ACTIONS: [&str; 10] = [
     "cycle_mode",
     "cycle_permission",
+    "cycle_effort",
     "cycle_tail",
     "toggle_lanes",
     "toggle_thinking",
