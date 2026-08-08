@@ -130,6 +130,8 @@ pub struct SessionSummary {
     pub messages: u64,
     pub mtime: f64,
     pub turns: Option<u64>,
+    /// Session tags (sorted, as the kernel stores them); empty when none.
+    pub tags: Vec<String>,
 }
 
 impl Default for SessionSummary {
@@ -142,6 +144,7 @@ impl Default for SessionSummary {
             messages: 0,
             mtime: 0.0,
             turns: None,
+            tags: Vec::new(),
         }
     }
 }
@@ -345,16 +348,27 @@ pub fn sessions_spans(summaries: &[SessionSummary], current: &str) -> Vec<Segmen
             ..Segment::new(format!("{}  ", summary.short_id()))
         });
         let name = if summary.name.is_empty() { "—" } else { summary.name.as_str() };
-        spans.push(seg(
-            format!(
-                "{}  ·  {}  ·  {} msgs  ·  {}\n",
-                name,
-                summary.bundle,
-                summary.messages,
-                summary.time_ago()
-            ),
-            StyleToken::Dim,
-        ));
+        let detail = format!(
+            "{}  ·  {}  ·  {} msgs  ·  {}",
+            name,
+            summary.bundle,
+            summary.messages,
+            summary.time_ago()
+        );
+        // Tags trail the row as dim `#tag` chips (parity with Python
+        // `session_ops_view.sessions_spans`). Donor has no first-class tags.
+        if summary.tags.is_empty() {
+            spans.push(seg(format!("{detail}\n"), StyleToken::Dim));
+        } else {
+            spans.push(seg(format!("{detail}  "), StyleToken::Dim));
+            let chips = summary
+                .tags
+                .iter()
+                .map(|tag| format!("#{tag}"))
+                .collect::<Vec<_>>()
+                .join(" ");
+            spans.push(seg(format!("{chips}\n"), StyleToken::Dimmer));
+        }
     }
     spans
 }
@@ -743,5 +757,38 @@ mod tests {
         let current: Vec<&Segment> =
             spans.iter().filter(|sp| sp.text.trim() == "abc12345").collect();
         assert!(!current.is_empty() && current[0].bold);
+    }
+
+    // Client-UX delta: tags trail their row as dim `#tag` chips.
+    #[test]
+    fn test_sessions_spans_renders_tag_chips() {
+        let rows = [
+            SessionSummary {
+                session_id: "abc12345ff".to_string(),
+                name: "auth".to_string(),
+                bundle: "newtui".to_string(),
+                messages: 6,
+                mtime: 0.0,
+                tags: vec!["frontend".to_string(), "urgent".to_string()],
+                ..SessionSummary::default()
+            },
+            SessionSummary {
+                session_id: "def67890aa".to_string(),
+                bundle: "dev".to_string(),
+                messages: 2,
+                ..SessionSummary::default()
+            },
+        ];
+        let spans = sessions_spans(&rows, "abc12345");
+        let all = text(&spans);
+        assert!(all.contains("#frontend") && all.contains("#urgent"));
+        // Chips render as their own Dimmer segment (not folded into the id/name).
+        let chip: Vec<&Segment> =
+            spans.iter().filter(|s| s.text.trim_start().starts_with('#')).collect();
+        assert_eq!(chip.len(), 1);
+        assert_eq!(chip[0].style_token, StyleToken::Dimmer);
+        assert!(chip[0].text.contains("#frontend #urgent"));
+        // Exactly the two chips above carry the sigil (untagged row has none).
+        assert_eq!(all.matches('#').count(), 2);
     }
 }

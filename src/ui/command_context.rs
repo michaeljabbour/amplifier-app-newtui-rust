@@ -182,6 +182,9 @@ pub trait CommandHost {
 
     /// `app.fork_session(directive)`.
     fn fork_session(&self, directive: &str);
+
+    /// `app.manage_tags(args)` — the `/tag` verb dispatch.
+    fn manage_tags(&self, args: &str);
 }
 
 /// [`CommandContext`] over the running app (behind [`CommandHost`]).
@@ -434,6 +437,10 @@ impl CommandContext for AppCommandContext<'_> {
     fn fork_session(&self, directive: &str) {
         self.host.fork_session(directive);
     }
+
+    fn manage_tags(&self, args: &str) {
+        self.host.manage_tags(args);
+    }
 }
 
 // ---------------------------------------------------------------------------
@@ -677,6 +684,10 @@ mod tests {
 
         fn fork_session(&self, directive: &str) {
             self.record(format!("fork_session:{directive}"));
+        }
+
+        fn manage_tags(&self, args: &str) {
+            self.record(format!("manage_tags:{args}"));
         }
     }
 
@@ -996,6 +1007,11 @@ mod tests {
                 "fork_session",
                 Box::new(|c| c.fork_session("try the other fix")),
                 "fork_session:try the other fix".into(),
+            ),
+            (
+                "manage_tags",
+                Box::new(|c| c.manage_tags("add urgent")),
+                "manage_tags:add urgent".into(),
             ),
         ];
         for (name, invoke, expected) in forwarding {

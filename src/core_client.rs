@@ -109,6 +109,9 @@ impl Runtime for CoreClientRuntime {
     fn interrupt(&mut self) {
         self.send(protocol::interrupt());
     }
+    fn tag_op(&mut self, op: Value) {
+        self.send(op);
+    }
 }
 
 #[cfg(test)]

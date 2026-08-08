@@ -87,8 +87,9 @@ use crate::ui::rewind_strip::{RewindMsg, RewindStrip};
 use crate::ui::runtime_adapter::{RuntimeAdapter, RuntimeAdapterBase};
 use crate::ui::session_ops_controller::{SessionOpsAdapter, SessionOpsController, SessionOpsHost};
 use crate::ui::session_ops_view::{
-    sessions_spans, CompactionConfig, ModelListing, SkillInfo, StatusInfo,
+    sessions_spans, CompactionConfig, ModelListing, SessionSummary, SkillInfo, StatusInfo,
 };
+use crate::ui::session_tags::{parse_tag_command, tag_list_notice, tag_updated_notice, TagAction};
 use crate::ui::splash::BootSplash;
 use crate::ui::themes::{theme, Theme, DEFAULT_THEME, THEME_TOKENS};
 use crate::ui::transcript::{TranscriptMsg, TranscriptView};
@@ -989,6 +990,52 @@ impl App {
                 self.consume_steer_on_wire_narration(&event);
                 self.reducer.handle(&event);
                 self.settle_after_event();
+            }
+            // Session-tag responses (async, like turn events): render the
+            // outcome the backend's `tag.*` op produced.
+            WireEvent::TagUpdated {
+                op,
+                ok,
+                tags,
+                changed,
+                rejected,
+                error,
+            } => {
+                let notice = tag_updated_notice(
+                    &op,
+                    ok,
+                    &tags,
+                    &changed,
+                    &rejected,
+                    (!error.is_empty()).then_some(error.as_str()),
+                );
+                self.ui.borrow_mut().show_notice(&notice, None);
+            }
+            WireEvent::TagList { tags } => {
+                self.ui
+                    .borrow_mut()
+                    .show_notice(&tag_list_notice(&tags), None);
+            }
+            WireEvent::TagSessions { tag: _, sessions } => {
+                // Each row feeds `sessions_spans`, so tags render as #chips
+                // there too (the wire payload carries id/name/tags only).
+                let summaries: Vec<SessionSummary> = sessions
+                    .into_iter()
+                    .map(|row| SessionSummary {
+                        session_id: row.session_id,
+                        name: row.name,
+                        tags: row.tags,
+                        ..SessionSummary::default()
+                    })
+                    .collect();
+                let current = self.ui.borrow().session_short.clone();
+                let id = self.allocator.borrow_mut().next_id();
+                let spans = sessions_spans(&summaries, &current);
+                let _ = self
+                    .ui
+                    .borrow_mut()
+                    .transcript
+                    .append(Answer::new(id, spans).into(), monotonic());
             }
         }
     }
@@ -3104,6 +3151,23 @@ impl CommandHost for App {
             detail
         };
         self.ui.borrow_mut().show_notice(&notice, None);
+    }
+
+    /// `/tag` verb dispatch (parity with Python `app.manage_tags`). The
+    /// op fires over the wire; its `tag.*` response renders async in
+    /// `handle_wire`. A usage/help verb shows its notice directly.
+    fn manage_tags(&self, args: &str) {
+        match parse_tag_command(args) {
+            TagAction::Notice(msg) => {
+                self.ui.borrow_mut().show_notice(&msg, None);
+            }
+            TagAction::List => self.adapter.borrow_mut().request_tag_list(),
+            TagAction::Sessions(tag) => {
+                self.adapter.borrow_mut().request_sessions_by_tag(&tag);
+            }
+            TagAction::Add(tags) => self.adapter.borrow_mut().add_session_tags(&tags),
+            TagAction::Remove(tags) => self.adapter.borrow_mut().remove_session_tags(&tags),
+        }
     }
 }
 

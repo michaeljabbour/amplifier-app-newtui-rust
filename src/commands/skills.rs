@@ -406,6 +406,10 @@ mod tests {
         fn fork_session(&self, directive: &str) {
             self.record(format!("fork_session:{directive}"));
         }
+
+        fn manage_tags(&self, args: &str) {
+            self.record(format!("manage_tags:{args}"));
+        }
     }
 
     fn added_names(added: &[CommandSpec]) -> Vec<&str> {

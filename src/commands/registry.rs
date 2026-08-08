@@ -281,6 +281,10 @@ pub trait CommandContext {
 
     /// `/fork <directive>`: snapshot into a new session primed to run it.
     fn fork_session(&self, directive: &str);
+
+    /// `/tag [list | add <n..> | rm <n..> | sessions <tag>]`: organise
+    /// sessions by short tags (one seam, verb-dispatched app-side).
+    fn manage_tags(&self, args: &str);
 }
 
 /// Handler signature: `(ctx, args)` where `args` is the text after the
@@ -934,6 +938,10 @@ mod tests {
 
         fn fork_session(&self, directive: &str) {
             self.record(format!("fork_session:{directive}"));
+        }
+
+        fn manage_tags(&self, args: &str) {
+            self.record(format!("manage_tags:{args}"));
         }
     }
 

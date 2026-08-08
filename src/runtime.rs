@@ -42,6 +42,11 @@ pub trait Runtime {
     /// live entirely in the app's local queue.
     fn decide(&mut self, _decision_id: &str, _answer: &str) {}
     fn interrupt(&mut self) {}
+    /// Fire an additive session-tag op (`tag.add`/`tag.remove`/`tag.list`/
+    /// `tag.sessions`) built by `protocol::tag_*`. The response arrives
+    /// async on the event pump (like turn events), NOT here. Default
+    /// no-op — the demo runtime keeps tags in an in-process store.
+    fn tag_op(&mut self, _op: Value) {}
 }
 
 fn obj(value: Value) -> Map<String, Value> {
