@@ -246,3 +246,22 @@ ui/reducer row).
 - 2026-07-26: regression fixes (boot progress + copy). USER-AUTHORIZED additive Python change in kernel/serve.py (the only Python change): RealRuntime now boots with `on_progress` wired to emit `{"schema_version": 1, "type": "boot.progress", "action": ..., "detail": ...}` on the protocol stream before session.started (fires in-loop — resolve_config/foundation call the callback synchronously inside start(), so a plain emit is safe); pinned by tests/test_serve_offline.py::test_serve_emits_boot_progress_records_before_session_started and mirrored in rust-mvp/backend/serve_mock.py. Rust: WireEvent::BootProgress → splash status with Python boot_progress's exact text; transcript drag-selection + copy-on-settle + ctrl+c-copy ported (tests named after the Python cases in tests/test_ui_composer.py). Caveats: selection copies run the OS clipboard tool synchronously on the event loop (Python off-loads to a worker; pbcopy is fast, 5s cap) and no OSC 52 is emitted; the composer has no internal selection model, so ctrl+c copies transcript selections only.
 - 2026-07-26: wave 1 (8 independent model units, 7 worktree porters) integrated: 81 unit tests ported+green, clippy clean, full suite 86 passing. deps: +regex, +serde.
 - 2026-07-26: tracker created; rust-mvp baseline: 5 tests passing, clippy not yet part of gate.
+
+## Joint enhancement — external-editor compose (ctrl+e)
+
+HGT slice `external-editor-compose` (behavioral port of opencode
+`packages/tui/src/editor.ts` `openEditor`/`normalizePromptContent`; NO opencode
+source imported/copied). A NEW capability neither client had — implemented in
+BOTH, identical behavior, each idiomatic. ctrl+e suspends the TUI, opens
+`$VISUAL`/`$EDITOR` on a temp `.md` seeded with the composer draft, and reads it
+back normalized. Rust units:
+
+| Unit | Rust home | Status | Notes |
+|---|---|---|---|
+| kernel/external_editor | src/kernel/external_editor.rs | verified | pure logic (resolve $VISUAL->$EDITOR->None, temp .md seed, injected `runner` seam, read-back, normalize, always-cleanup); 14 inline tests incl. the donor normalize vector table (byte-identical to the Python `test_kernel_external_editor.py` table). CLIENT-local only — ZERO protocol/serve/backend changes (pure protocol client preserved). |
+| ui/composer (ctrl+e) | src/ui/composer.rs | verified | `ComposerMessage::OpenExternalEditor` + `editor_seed`/`apply_editor_result`; 2 inline tests. |
+| ui/keymap (open_external_editor) | src/ui/keymap.rs | verified | KEYMAP 44->45; `ctrl+e`/`ctrl-e edit`/NO_APPROVAL; validate() clean (ctrl+e free — ctrl+g/ctrl+o are taken by toggle_thinking/cycle_tail). Trivial merge-adjacency vs the prompt-stash lane's keymap count. |
+| ui/app + main (suspend) | src/app.rs, src/main.rs | verified | app parks an `EditorRequest` (the pending_title/pending_bell pattern); main.rs runs the editor: pauses the input reader, tears down alt-screen+raw-mode, spawns $EDITOR, rebuilds, applies the outcome (the ratatui analogue of Python Textual `App.suspend`). |
+
+Never force-green: `cargo test` (1145 lib + 64 bin) and `cargo clippy --all-targets
+-- -D warnings` both pass at this tip.

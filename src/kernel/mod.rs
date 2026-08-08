@@ -8,6 +8,7 @@ pub mod cost;
 pub mod display;
 pub mod events;
 pub mod evidence;
+pub mod external_editor;
 pub mod file_mentions;
 pub mod git_yield;
 pub mod governance_hook;

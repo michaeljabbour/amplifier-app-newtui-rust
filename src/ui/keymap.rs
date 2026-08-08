@@ -232,7 +232,7 @@ const IDLE: ContextSet = ContextSet::of(&[Context::Idle]);
 const IDLE_RUNNING: ContextSet = ContextSet::of(&[Context::Idle, Context::Running]);
 
 /// The one table (Python `KEYMAP`), in the exact source order.
-pub const KEYMAP: [Binding; 44] = [
+pub const KEYMAP: [Binding; 45] = [
     // Submission / steering / queueing (spec §5).
     b("submit", &["enter"], "enter", IDLE),
     b("steer", &["enter"], "enter", RUNNING),
@@ -247,6 +247,11 @@ pub const KEYMAP: [Binding; 44] = [
     // Panels / pickers.
     b("toggle_lanes", &["ctrl+t"], "ctrl-t", NO_APPROVAL),
     b("cycle_tail", &["ctrl+o"], "ctrl-o", NO_APPROVAL),
+    // Compose the draft in $VISUAL/$EDITOR (ctrl+e is the donor's own editor
+    // chord and is free in both clients; ctrl+g/ctrl+o are already taken here
+    // by toggle_thinking/cycle_tail). Suspends the TUI, opens a temp .md
+    // seeded with the draft, reads it back normalized.
+    b("open_external_editor", &["ctrl+e"], "ctrl-e edit", NO_APPROVAL),
     // Show/hide the root stream box (thinking/response peek). Advertised
     // only while a turn runs — that is the only time a live box exists.
     b("toggle_thinking", &["ctrl+g"], "ctrl-g think", RUNNING),
@@ -594,6 +599,19 @@ mod tests {
         let binding = KEYMAP.iter().find(|b| b.action == "cycle_tail").unwrap();
         assert_eq!(binding.keys, ["ctrl+o"]);
         assert_eq!(binding.contexts, NO_APPROVAL);
+    }
+
+    #[test]
+    fn test_open_external_editor_is_ctrl_e_in_no_approval() {
+        // ctrl+e is the donor's own editor chord and is free here (ctrl+g /
+        // ctrl+o are taken by toggle_thinking / cycle_tail), so the table
+        // still validates clean with no double-claimed (key, context).
+        let binding = KEYMAP.iter().find(|b| b.action == "open_external_editor").unwrap();
+        assert_eq!(binding.keys, ["ctrl+e"]);
+        assert_eq!(binding.label, "ctrl-e edit");
+        assert_eq!(binding.contexts, NO_APPROVAL);
+        assert!(!binding.contexts.contains(Context::Approval));
+        validate(&KEYMAP).unwrap();
     }
 
     #[test]
