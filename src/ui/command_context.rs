@@ -182,6 +182,14 @@ pub trait CommandHost {
 
     /// `app.fork_session(directive)`.
     fn fork_session(&self, directive: &str);
+
+    // -- prompt-stash (HGT from opencode) -----------------------------------
+
+    /// `app.recall_stash(index)`.
+    fn recall_stash(&self, index: Option<usize>);
+
+    /// `app.list_stashes()`.
+    fn list_stashes(&self);
 }
 
 /// [`CommandContext`] over the running app (behind [`CommandHost`]).
@@ -434,6 +442,14 @@ impl CommandContext for AppCommandContext<'_> {
     fn fork_session(&self, directive: &str) {
         self.host.fork_session(directive);
     }
+
+    fn recall_stash(&self, index: Option<usize>) {
+        self.host.recall_stash(index);
+    }
+
+    fn list_stashes(&self) {
+        self.host.list_stashes();
+    }
 }
 
 // ---------------------------------------------------------------------------
@@ -677,6 +693,17 @@ mod tests {
 
         fn fork_session(&self, directive: &str) {
             self.record(format!("fork_session:{directive}"));
+        }
+
+        fn recall_stash(&self, index: Option<usize>) {
+            self.record(format!(
+                "recall_stash:{}",
+                index.map_or_else(|| "None".to_string(), |i| i.to_string())
+            ));
+        }
+
+        fn list_stashes(&self) {
+            self.record("list_stashes");
         }
     }
 

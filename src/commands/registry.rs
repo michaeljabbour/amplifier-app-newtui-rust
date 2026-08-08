@@ -281,6 +281,15 @@ pub trait CommandContext {
 
     /// `/fork <directive>`: snapshot into a new session primed to run it.
     fn fork_session(&self, directive: &str);
+
+    // -- prompt-stash (HGT from opencode) -----------------------------------
+
+    /// `/unstash [n]`: restore the most-recent stashed draft (or the nth as
+    /// listed by `/stashes`) into the composer, removing it.
+    fn recall_stash(&self, index: Option<usize>);
+
+    /// `/stashes`: post the stashed-draft roster (newest first).
+    fn list_stashes(&self);
 }
 
 /// Handler signature: `(ctx, args)` where `args` is the text after the
@@ -934,6 +943,17 @@ mod tests {
 
         fn fork_session(&self, directive: &str) {
             self.record(format!("fork_session:{directive}"));
+        }
+
+        fn recall_stash(&self, index: Option<usize>) {
+            self.record(format!(
+                "recall_stash:{}",
+                index.map_or_else(|| "None".to_string(), |i| i.to_string())
+            ));
+        }
+
+        fn list_stashes(&self) {
+            self.record("list_stashes");
         }
     }
 

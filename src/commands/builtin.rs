@@ -199,6 +199,25 @@ fn cmd_fork(ctx: &dyn CommandContext, args: &str) {
     ctx.fork_session(args.trim());
 }
 
+/// `/stashes` — list the stashed drafts (newest first).
+fn cmd_stashes(ctx: &dyn CommandContext, _args: &str) {
+    ctx.list_stashes();
+}
+
+/// `/unstash` — restore the most-recent stashed draft; `/unstash <n>`
+/// restores the nth as listed by `/stashes`.
+fn cmd_unstash(ctx: &dyn CommandContext, args: &str) {
+    let target = args.trim();
+    if target.is_empty() {
+        ctx.recall_stash(None);
+        return;
+    }
+    match target.parse::<usize>() {
+        Ok(index) => ctx.recall_stash(Some(index)),
+        Err(_) => ctx.show_notice("usage: /unstash [n]"),
+    }
+}
+
 fn cmd_permissions(ctx: &dyn CommandContext, _args: &str) {
     ctx.open_permissions();
 }
@@ -542,6 +561,21 @@ pub fn builtin_commands() -> Vec<CommandSpec> {
             "snapshot into a new session primed to run a directive",
             "built-in",
             cmd_fork,
+        ),
+        // Prompt-stash (HGT from opencode): save/restore in-progress drafts.
+        spec(
+            CommandGroup::Between,
+            "/stashes",
+            "list stashed drafts; /unstash restores one",
+            "built-in",
+            cmd_stashes,
+        ),
+        spec(
+            CommandGroup::Between,
+            "/unstash",
+            "restore a stashed draft: /unstash [n]",
+            "built-in",
+            cmd_unstash,
         ),
         // Beyond the mockup table: exit path (amplifier-app-cli parity).
         spec(
@@ -893,6 +927,17 @@ mod tests {
         fn fork_session(&self, directive: &str) {
             self.record(format!("fork_session:{directive}"));
         }
+
+        fn recall_stash(&self, index: Option<usize>) {
+            self.record(format!(
+                "recall_stash:{}",
+                index.map_or_else(|| "None".to_string(), |i| i.to_string())
+            ));
+        }
+
+        fn list_stashes(&self) {
+            self.record("list_stashes");
+        }
     }
 
     fn dec(value: &str) -> Decimal {
@@ -900,7 +945,7 @@ mod tests {
     }
 
     /// The mockup COMMANDS table, verbatim: (group, name, desc, tag).
-    const MOCKUP_TABLE: [(&str, &str, &str, &str); 35] = [
+    const MOCKUP_TABLE: [(&str, &str, &str, &str); 37] = [
         (
             "During",
             "/mode",
@@ -1068,6 +1113,19 @@ mod tests {
             "snapshot into a new session primed to run a directive",
             "built-in",
         ),
+        // Prompt-stash (HGT from opencode): save/restore in-progress drafts.
+        (
+            "Between",
+            "/stashes",
+            "list stashed drafts; /unstash restores one",
+            "built-in",
+        ),
+        (
+            "Between",
+            "/unstash",
+            "restore a stashed draft: /unstash [n]",
+            "built-in",
+        ),
         // Beyond the mockup table: exit path (amplifier-app-cli parity).
         (
             "Between",
@@ -1136,7 +1194,7 @@ mod tests {
     #[test]
     fn test_registry_holds_all_commands() {
         let registry = build_registry();
-        assert_eq!(registry.specs().len(), 35);
+        assert_eq!(registry.specs().len(), 37);
         let grouped = registry.grouped_rows("/");
         assert_eq!(
             grouped
@@ -1156,6 +1214,30 @@ mod tests {
         assert_eq!(ctx.calls(), vec!["set_theme:"]); // empty arg cycles
         registry.run("/theme", &ctx, "Graphite").unwrap();
         assert_eq!(ctx.calls().last().unwrap(), "set_theme:graphite");
+    }
+
+    /// Prompt-stash (HGT): the /stashes and /unstash handlers are thin — they
+    /// parse args and delegate through the CommandContext seam.
+    #[test]
+    fn test_stash_commands_delegate_through_the_context() {
+        let registry = build_registry();
+
+        let ctx = FakeCommandContext::new();
+        registry.run("/stashes", &ctx, "").unwrap();
+        assert_eq!(ctx.calls(), vec!["list_stashes"]);
+
+        let ctx = FakeCommandContext::new();
+        registry.run("/unstash", &ctx, "").unwrap();
+        assert_eq!(ctx.calls(), vec!["recall_stash:None"]);
+
+        let ctx = FakeCommandContext::new();
+        registry.run("/unstash", &ctx, "2").unwrap();
+        assert_eq!(ctx.calls(), vec!["recall_stash:2"]);
+
+        let ctx = FakeCommandContext::new();
+        registry.run("/unstash", &ctx, "abc").unwrap();
+        assert!(ctx.calls().is_empty()); // never reached the store
+        assert_eq!(*ctx.notices.lock().unwrap(), vec!["usage: /unstash [n]"]);
     }
 
     /// Pins `test_mode_cycles_without_args_and_jumps_with_mode_arg`.
