@@ -42,6 +42,11 @@ pub trait Runtime {
     /// live entirely in the app's local queue.
     fn decide(&mut self, _decision_id: &str, _answer: &str) {}
     fn interrupt(&mut self) {}
+    /// Frecency-ranked prompt recall (the `history.query` wire op): ask the
+    /// backend for the best prior prompts completing `prefix`, capped at
+    /// `limit`. Default no-op -- the scripted demo runtime has no store, so the
+    /// recall ghost simply never appears there.
+    fn query_history(&mut self, _prefix: &str, _limit: usize) {}
 }
 
 fn obj(value: Value) -> Map<String, Value> {

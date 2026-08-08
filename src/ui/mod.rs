@@ -26,6 +26,7 @@ pub mod splash;
 pub mod transcript_render;
 pub mod chrome;
 pub mod file_mentions;
+pub mod history_recall;
 pub mod keymap;
 pub mod motion;
 pub mod needs_you;
@@ -351,6 +352,9 @@ pub fn draw(f: &mut Frame, app: &App) {
     } else {
         Vec::new()
     };
+    // The frecency-recall ghost sits directly above the composer (one line).
+    let recall_line = ui.history_recall.render_line();
+    let recall_rows: u16 = recall_line.is_some() as u16;
     let queued_rows: u16 = if ui.queued_strip.display() { 1 } else { 0 };
     let rewind_rows: u16 = if ui.rewind.display() { 1 } else { 0 };
 
@@ -391,6 +395,7 @@ pub fn draw(f: &mut Frame, app: &App) {
             Constraint::Length(rewind_rows),                // rewind strip
             Constraint::Length(queued_rows),                // queued strip
             Constraint::Length(mention_lines.len() as u16), // @file strip
+            Constraint::Length(recall_rows),                // recall ghost
             Constraint::Length(input_rows),                 // composer / approval
             Constraint::Length(footer_rows),                // footer
         ])
@@ -417,16 +422,22 @@ pub fn draw(f: &mut Frame, app: &App) {
     if !mention_lines.is_empty() {
         draw_mentions(f, chunks[6], &mention_lines, colors);
     }
-    layout.input = chunks[7];
+    if let Some(line) = recall_line.as_deref() {
+        f.render_widget(
+            Paragraph::new(to_ratatui_line(&[seg(line, StyleToken::Dim)], Some(colors))),
+            chunks[7],
+        );
+    }
+    layout.input = chunks[8];
     if ui.approval.is_some() {
-        f.render_widget(Paragraph::new(approval_lines), chunks[7]);
+        f.render_widget(Paragraph::new(approval_lines), chunks[8]);
     } else {
         layout.mode_badge_width =
             ratatui::text::Span::raw(ui.composer.badge_text()).width() as u16;
-        draw_composer(f, chunks[7], &ui, colors);
+        draw_composer(f, chunks[8], &ui, colors);
     }
-    layout.footer = chunks[8];
-    draw_footer(f, chunks[8], &footer_state, colors, &mut layout);
+    layout.footer = chunks[9];
+    draw_footer(f, chunks[9], &footer_state, colors, &mut layout);
     *app.layout.borrow_mut() = layout;
 }
 

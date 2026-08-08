@@ -43,6 +43,24 @@ pub enum WireEvent {
     /// (`_run_turn`, which also carries `session_id`). Dropping these left
     /// the splash hanging forever on a dead backend.
     Error { error: String, error_type: String },
+    /// serve's reply to a `history.query` op (`kernel/serve.py`): the
+    /// frecency-ranked prompt recall for a typed prefix, best-first. Drives
+    /// the composer's autosuggestion ghost. Empty `entries` on any backend
+    /// error (recall is best-effort) — the ghost simply stays hidden.
+    HistoryList {
+        prefix: String,
+        entries: Vec<HistoryEntry>,
+    },
+}
+
+/// One frecency-ranked prompt in a [`WireEvent::HistoryList`] (the serve
+/// `entries[]` shape: `{text, score, frequency, age}`, best-first).
+#[derive(Clone, Debug, PartialEq)]
+pub struct HistoryEntry {
+    pub text: String,
+    pub score: f64,
+    pub frequency: i64,
+    pub age: i64,
 }
 
 /// Decode one backend stdout line into a [`WireEvent`] (or `None` to ignore).
@@ -70,6 +88,25 @@ pub fn decode_wire(line: &str) -> Option<WireEvent> {
             session_id: v["session_id"].as_str().unwrap_or("").to_string(),
             bundle: v["bundle"].as_str().unwrap_or("").to_string(),
             model: v["model"].as_str().unwrap_or("").to_string(),
+        }),
+        "history.list" => Some(WireEvent::HistoryList {
+            prefix: v["prefix"].as_str().unwrap_or("").to_string(),
+            entries: v["entries"]
+                .as_array()
+                .map(|entries| {
+                    entries
+                        .iter()
+                        .filter_map(|entry| {
+                            Some(HistoryEntry {
+                                text: entry["text"].as_str()?.to_string(),
+                                score: entry["score"].as_f64().unwrap_or(0.0),
+                                frequency: entry["frequency"].as_i64().unwrap_or(0),
+                                age: entry["age"].as_i64().unwrap_or(0),
+                            })
+                        })
+                        .collect()
+                })
+                .unwrap_or_default(),
         }),
         "boot.progress" => Some(WireEvent::BootProgress {
             action: v["action"].as_str().unwrap_or("").to_string(),
@@ -109,6 +146,12 @@ pub fn decide(decision_id: &str, answer: &str) -> Value {
 }
 pub fn interrupt() -> Value {
     json!({ "op": "interrupt" })
+}
+/// Additive READ op: frecency-ranked prompt recall for `prefix`, capped at
+/// `limit`. `kernel/serve.py` services it inline off the ops queue (even
+/// mid-turn) and replies with a `history.list` record. Never a turn.
+pub fn history_query(prefix: &str, limit: usize) -> Value {
+    json!({ "op": "history.query", "prefix": prefix, "limit": limit })
 }
 
 #[cfg(test)]
@@ -240,6 +283,39 @@ mod tests {
         assert_eq!(
             decode_wire(r#"{"type": "runtime.event", "event": {"kind": "notice", "text": "x"}}"#),
             None
+        );
+    }
+
+    #[test]
+    fn history_query_op_wire_shape() {
+        assert_eq!(
+            history_query("de", 1).to_string(),
+            r#"{"limit":1,"op":"history.query","prefix":"de"}"#
+        );
+    }
+
+    #[test]
+    fn decodes_history_list_best_first_ranked_entries() {
+        // Verbatim serve shape from kernel/serve.py::_history_list_record.
+        let line = r#"{"schema_version": 1, "type": "history.list", "prefix": "de", "entries": [{"text": "deploy the release", "score": 1.5, "frequency": 2, "age": 1}, {"text": "delete the cache", "score": 1.0, "frequency": 1, "age": 0}]}"#;
+        let ev = decode_wire(line).expect("history.list decodes");
+        let WireEvent::HistoryList { prefix, entries } = ev else {
+            panic!("expected HistoryList, got {ev:?}");
+        };
+        assert_eq!(prefix, "de");
+        assert_eq!(entries.len(), 2);
+        assert_eq!(entries[0].text, "deploy the release"); // best-first
+        assert_eq!(entries[0].frequency, 2);
+        assert_eq!(entries[0].age, 1);
+        assert_eq!(entries[1].text, "delete the cache");
+    }
+
+    #[test]
+    fn decodes_empty_history_list() {
+        let line = r#"{"schema_version": 1, "type": "history.list", "prefix": "zzz", "entries": []}"#;
+        assert_eq!(
+            decode_wire(line),
+            Some(WireEvent::HistoryList { prefix: "zzz".into(), entries: vec![] })
         );
     }
 }

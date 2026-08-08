@@ -246,6 +246,15 @@ pub trait RuntimeAdapter {
         let _ = (decision_id, answer);
     }
 
+    /// Frecency-ranked prompt recall (the `history.query` READ op): ask the
+    /// backend for the ranked completions of `prefix`, capped at `limit`. The
+    /// reply arrives asynchronously as a `history.list` wire record. Default
+    /// no-op -- the base/demo adapters have no serve, so the recall ghost is a
+    /// protocol-session-only surface; only the real adapter forwards.
+    fn query_history(&mut self, prefix: &str, limit: usize) {
+        let _ = (prefix, limit);
+    }
+
     // -- persistent prompt history (cross-session ↑ recall) ------------------
     // The store is keyed per working directory (ADR-0007: the adapter seam
     // owns filesystem/session access). The base and demo adapters have no
@@ -864,6 +873,15 @@ impl RuntimeAdapter for ClientRuntimeAdapter {
     fn decide(&mut self, decision_id: &str, answer: &str) {
         if self.started {
             self.runtime.decide(decision_id, answer);
+        }
+    }
+
+    /// Wire delivery for a frecency recall query (`history.query`): serve
+    /// services it inline off the ops queue (even mid-turn) and replies with a
+    /// `history.list` record. Silent before boot, like `submit`.
+    fn query_history(&mut self, prefix: &str, limit: usize) {
+        if self.started {
+            self.runtime.query_history(prefix, limit);
         }
     }
 

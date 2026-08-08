@@ -161,6 +161,9 @@ pub enum ComposerMessage {
     /// Forwarded `@file` autocomplete intent (Python posts these through
     /// the same message pump).
     Mention(FileMentionIntent),
+    /// Frecency recall: `Some(prefix)` => query serve's `history.query` for a
+    /// ghost; `None` => the draft stopped being a plain prefix, hide the ghost.
+    HistoryRecall(Option<String>),
 }
 
 /// The text input: pure buffer with the spec placeholder and the paste
@@ -218,6 +221,11 @@ impl ComposerInput {
 
     fn set_cursor_offset(&mut self, offset: usize) {
         self.cursor = offset.min(self.char_len());
+    }
+
+    /// True when the caret sits after the last character (Right accepts a ghost).
+    pub fn cursor_at_end(&self) -> bool {
+        self.cursor >= self.char_len()
     }
 
     /// Insert `text` at the cursor (TextArea `insert`).
@@ -309,6 +317,10 @@ pub struct Composer {
     /// detects nothing, so pasted paths stay plain text until it lands.
     image_detector: ImageDetector,
     messages: Vec<ComposerMessage>,
+    /// The frecency-recall ghost (set by the app from a decoded history.list).
+    suggestion: Option<String>,
+    /// Last recall prefix state posted, to dedupe per-keystroke query spam.
+    recall_prefix: Option<String>,
 }
 
 impl Default for Composer {
@@ -336,6 +348,8 @@ impl Composer {
             history_draft: String::new(),
             image_detector: Box::new(|_| Vec::new()),
             messages: Vec::new(),
+            suggestion: None,
+            recall_prefix: None,
         }
     }
 
@@ -527,6 +541,60 @@ impl Composer {
         self.history_draft.clear();
     }
 
+    /// The active frecency-recall ghost text, or `None`.
+    pub fn suggestion(&self) -> Option<&str> {
+        self.suggestion.as_deref()
+    }
+
+    pub fn suggestion_active(&self) -> bool {
+        self.suggestion.is_some()
+    }
+
+    /// The app installs the ghost here after decoding a `history.list` for the
+    /// current draft (or clears it with `None`). The composer never ranks --
+    /// serve does; this is the accept-side handle only.
+    pub fn set_suggestion(&mut self, suggestion: Option<String>) {
+        self.suggestion = suggestion.filter(|text| !text.is_empty());
+    }
+
+    /// Fill the composer with the ghosted prompt; the text-changed cascade
+    /// re-queries (and the app hides the now-exhausted ghost). No-op when
+    /// nothing is ghosted.
+    pub fn accept_suggestion(&mut self) -> bool {
+        let Some(suggestion) = self.suggestion.take() else {
+            return false;
+        };
+        self.load_history_text(&suggestion);
+        true
+    }
+
+    /// Emit the recall query/clear for the current draft, deduped so identical
+    /// consecutive states never re-spam serve. Fires only for a *plain*
+    /// single-line prefix -- never a slash draft, an active `@` mention, an
+    /// empty/multi-line buffer, or while walking the up-ring -- so the ring's
+    /// default behavior is left exactly as it was.
+    fn refresh_recall(&mut self) {
+        let text = self.input.text();
+        let eligible = !text.is_empty()
+            && !text.contains('\n')
+            && !text.starts_with('/')
+            && !self.mention_filter_active
+            && !self.history_browsing();
+        let next = if eligible {
+            Some(text.to_string())
+        } else {
+            None
+        };
+        if next == self.recall_prefix {
+            return;
+        }
+        if next.is_none() {
+            self.suggestion = None;
+        }
+        self.recall_prefix = next.clone();
+        self.post(ComposerMessage::HistoryRecall(next));
+    }
+
     /// Replace the active `@query` with `path` and keep typing.
     pub fn apply_file_mention(&mut self, path: &str) -> bool {
         self.end_history_navigation();
@@ -580,6 +648,15 @@ impl Composer {
             self.post(ComposerMessage::Mention(FileMentionIntent::accept()));
         } else if self.mention_open && key == "escape" {
             self.post(ComposerMessage::Mention(FileMentionIntent::clear()));
+        } else if self.suggestion.is_some() && key == "tab" {
+            // Frecency recall ghost is showing (non-chord, appeared while
+            // typing) -- Tab accepts it. Gated so a Tab with no ghost keeps its
+            // stock behavior.
+            self.accept_suggestion();
+        } else if self.suggestion.is_some() && key == "right" && self.input.cursor_at_end() {
+            // Right-arrow accepts too, but ONLY at end-of-buffer so mid-text
+            // cursor movement is never hijacked.
+            self.accept_suggestion();
         } else if key == "enter" {
             self.handle_enter();
         } else if key == "shift+enter" || key == "alt+enter" {
@@ -712,6 +789,7 @@ impl Composer {
                 self.mention_filter_active = false;
                 self.post(ComposerMessage::Mention(FileMentionIntent::clear()));
             }
+            self.refresh_recall();
             return;
         }
         if self.palette_open {
@@ -730,6 +808,7 @@ impl Composer {
             }
             None => {}
         }
+        self.refresh_recall();
     }
 
     // -- internals ---------------------------------------------------------------
@@ -832,6 +911,17 @@ mod tests {
             .iter()
             .filter_map(|m| match m {
                 ComposerMessage::Mention(intent) => Some(intent.clone()),
+                _ => None,
+            })
+            .collect()
+    }
+
+    fn recalls(composer: &Composer) -> Vec<Option<String>> {
+        composer
+            .messages()
+            .iter()
+            .filter_map(|m| match m {
+                ComposerMessage::HistoryRecall(prefix) => Some(prefix.clone()),
                 _ => None,
             })
             .collect()
@@ -1253,5 +1343,63 @@ mod tests {
         assert_eq!(cursor_location(text, 4), (1, 1));
         assert_eq!(cursor_location(text, 8), (2, 2));
         assert_eq!(cursor_location(text, 0), (0, 0));
+    }
+
+    /// A plain typed prefix posts a deduped `HistoryRecall` query per new
+    /// prefix state -- the non-chord trigger that fetches the ghost from serve.
+    #[test]
+    fn test_plain_prefix_posts_deduped_recall_queries() {
+        let mut composer = Composer::default();
+        type_str(&mut composer, "de");
+        assert_eq!(
+            recalls(&composer),
+            vec![Some("d".to_string()), Some("de".to_string())]
+        );
+    }
+
+    /// A slash draft and an empty buffer never query recall (None = hide ghost).
+    #[test]
+    fn test_slash_and_empty_drafts_do_not_query_recall() {
+        let mut composer = Composer::default();
+        type_str(&mut composer, "/");
+        // "/" is a slash command, not a recall prefix -> no Some(..) queries.
+        assert!(recalls(&composer).iter().all(|r| r.is_none()));
+    }
+
+    /// The app installs a ghost (from a decoded history.list); Tab accepts it,
+    /// filling the composer with the full recalled prompt.
+    #[test]
+    fn test_tab_accepts_installed_ghost() {
+        let mut composer = Composer::default();
+        type_str(&mut composer, "de");
+        composer.set_suggestion(Some("deploy the release".to_string()));
+        assert!(composer.suggestion_active());
+        composer.handle_key("tab");
+        assert_eq!(composer.text(), "deploy the release");
+        assert!(!composer.suggestion_active()); // ghost consumed
+    }
+
+    /// Right-arrow accepts too, but ONLY at end-of-buffer.
+    #[test]
+    fn test_right_accepts_ghost_only_at_end_of_buffer() {
+        let mut composer = Composer::default();
+        type_str(&mut composer, "de");
+        composer.set_suggestion(Some("deploy the release".to_string()));
+        // Caret is at end after typing -> Right accepts.
+        composer.handle_key("right");
+        assert_eq!(composer.text(), "deploy the release");
+    }
+
+    /// The up-ring is untouched: an installed ghost never intercepts Up, which
+    /// still walks chronological history, and no Tab-accept fires from it.
+    #[test]
+    fn test_up_ring_untouched_by_ghost() {
+        let mut composer = Composer::default();
+        composer.seed_history(["deploy the release", "delete the cache"]);
+        composer.set_suggestion(Some("should be ignored by Up".to_string()));
+        composer.handle_key("up");
+        assert_eq!(composer.text(), "delete the cache"); // most recent, pure recency
+        composer.handle_key("up");
+        assert_eq!(composer.text(), "deploy the release"); // older entry
     }
 }
