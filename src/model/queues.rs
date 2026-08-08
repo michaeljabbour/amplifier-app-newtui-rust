@@ -552,6 +552,18 @@ pub struct NeedsYouItem {
     pub reason: String,
     #[serde(default)]
     pub choices: Vec<String>,
+    /// Per-choice option help, aligned index-for-index to `choices` (the
+    /// donor `question` tool's option descriptions). Empty for governance
+    /// decisions.
+    #[serde(default)]
+    pub descriptions: Vec<String>,
+    /// Question tool: more than one choice may be selected (multi-select);
+    /// the answer is the comma-joined labels.
+    #[serde(default)]
+    pub multiple: bool,
+    /// Question tool: a free-text answer is allowed (donor `custom`).
+    #[serde(default)]
+    pub custom: bool,
     /// Substring of `question` the UI accents teal (mockup `mj/waypoint`).
     #[serde(default)]
     pub highlight: String,
@@ -577,6 +589,12 @@ pub struct NeedsYouItem {
 #[derive(Clone, Debug, Default)]
 pub struct DeferOptions {
     pub choices: Vec<String>,
+    /// Per-choice option help, aligned to `choices` (question tool).
+    pub descriptions: Vec<String>,
+    /// Question tool: multi-select (answer is comma-joined labels).
+    pub multiple: bool,
+    /// Question tool: a free-text answer is offered ("type your own").
+    pub custom: bool,
     pub highlight: String,
     pub action: String,
     pub dependencies: Vec<String>,
@@ -786,16 +804,32 @@ impl NeedsYouQueue {
                 }
                 options.decision_id.clone()
             };
+            // Keep each surviving label aligned with its description (drop
+            // the description when its label cleans to empty).
+            let mut clean_choices: Vec<String> = Vec::new();
+            let mut clean_descriptions: Vec<String> = Vec::new();
+            for (i, raw_choice) in options.choices.iter().enumerate() {
+                let label = clean_line(raw_choice, 200);
+                if label.is_empty() {
+                    continue;
+                }
+                clean_choices.push(label);
+                let desc = options.descriptions.get(i).map_or("", |d| d.as_str());
+                clean_descriptions.push(clean_line(desc, 500));
+            }
+            let descriptions = if clean_descriptions.iter().any(|d| !d.is_empty()) {
+                clean_descriptions
+            } else {
+                Vec::new()
+            };
             let item = NeedsYouItem {
                 decision_id,
                 question: clean_question,
                 reason: clean_line(reason, 4_096),
-                choices: options
-                    .choices
-                    .iter()
-                    .map(|choice| clean_line(choice, 200))
-                    .filter(|choice| !choice.is_empty())
-                    .collect(),
+                choices: clean_choices,
+                descriptions,
+                multiple: options.multiple,
+                custom: options.custom,
                 highlight: clean_line(&options.highlight, 200),
                 action: clean_line(&options.action, 4_096),
                 dependencies: clean_keys(&options.dependencies, 200, 100),

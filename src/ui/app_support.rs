@@ -206,8 +206,19 @@ pub fn needs_you_block(
             choices: item
                 .choices
                 .iter()
-                .map(|c| NeedsYouChoice::new(c.clone(), c.clone()))
+                .enumerate()
+                .map(|(i, c)| {
+                    // Pair each label with its aligned option description; the
+                    // answer stays the bare label (donor answer contract).
+                    let choice = NeedsYouChoice::new(c.clone(), c.clone());
+                    match item.descriptions.get(i) {
+                        Some(d) if !d.is_empty() => choice.with_description(d.clone()),
+                        _ => choice,
+                    }
+                })
                 .collect(),
+            multiple: item.multiple,
+            custom: item.custom,
             highlight: item.highlight.clone(),
         })
         .collect();

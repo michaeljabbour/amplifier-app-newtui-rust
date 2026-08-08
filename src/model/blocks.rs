@@ -923,6 +923,10 @@ impl ContextBlock {
 pub struct NeedsYouChoice {
     pub label: String,
     pub answer: String,
+    /// The donor `question` tool's per-option help line (blank for
+    /// governance decisions, which carry only a label).
+    #[serde(default)]
+    pub description: String,
 }
 
 impl NeedsYouChoice {
@@ -930,7 +934,14 @@ impl NeedsYouChoice {
         Self {
             label: label.into(),
             answer: answer.into(),
+            description: String::new(),
         }
+    }
+
+    /// Builder: attach a per-option description (question tool).
+    pub fn with_description(mut self, description: impl Into<String>) -> Self {
+        self.description = description.into();
+        self
     }
 }
 
@@ -947,6 +958,13 @@ pub struct NeedsYouEntry {
     pub reason: String,
     #[serde(default)]
     pub choices: Vec<NeedsYouChoice>,
+    /// Question tool: more than one choice may be selected; the submitted
+    /// answer is the comma-joined labels (donor multi-select).
+    #[serde(default)]
+    pub multiple: bool,
+    /// Question tool: a free-text answer is offered ("type your own").
+    #[serde(default)]
+    pub custom: bool,
     /// Substring of `question` rendered teal (mockup: `mj/waypoint`).
     #[serde(default)]
     pub highlight: String,
@@ -959,6 +977,8 @@ impl NeedsYouEntry {
             question: question.into(),
             reason: String::new(),
             choices: Vec::new(),
+            multiple: false,
+            custom: false,
             highlight: String::new(),
         }
     }
